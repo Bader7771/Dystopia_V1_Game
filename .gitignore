@@ -1,0 +1,4 @@
+.godot/
+source_assets/
+/build/
+*.tmp

@@ -1,0 +1,28 @@
+PASS  terrain chunks exist
+PASS  vegetation spawned
+INFO  fps at spawn: 49.9
+PASS  player stands on terrain at spawn
+PASS  mouse yaw rotates the view
+PASS  mouse pitch looks up (pitch 0.35 rad)
+PASS  W walks forward (7.6 m in 2 s)
+PASS  A/S/D strafe and back-pedal move the player
+PASS  sprint is faster than walking (11.3 m in 2 s)
+PASS  space jumps (peak 0.95 m)
+PASS  gravity brings the player back to the ground
+PASS  tree trunk blocks the player (stopped 0.64 m from trunk centre)
+PASS  mouse captured while playing
+PASS  TAB opens the inventory
+PASS  mouse cursor visible in inventory
+PASS  inventory panel visible
+PASS  inventory shows 36 slots
+PASS  inventory shows the 7 starter items (7 filled)
+PASS  camera does not turn while inventory is open
+PASS  player does not walk while inventory is open
+PASS  TAB closes the inventory
+PASS  mouse re-captured after closing
+PASS  mouse look works again after closing
+PASS  ESC pauses and frees the mouse
+PASS  ESC resumes and recaptures the mouse
+PASS  left click swings the held tool
+PASS  key 3 equips the torch
+failures: 0

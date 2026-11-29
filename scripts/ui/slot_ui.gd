@@ -1,0 +1,95 @@
+class_name SlotUI
+extends Control
+## One inventory slot: icon, quantity, optional hotkey number; supports drag & drop and right-click split.
+
+signal hovered(slot_index: int)
+signal unhovered(slot_index: int)
+
+var inventory: Inventory
+var index := -1
+var hotkey := ""
+var selected := false
+var placeholder := ""    # e.g. "HEAD" for empty equipment slots
+var _hover := false
+
+
+func _init(inv: Inventory = null, i: int = -1, size_px := 76) -> void:
+	inventory = inv
+	index = i
+	custom_minimum_size = Vector2(size_px, size_px)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_entered.connect(func(): _hover = true; hovered.emit(index); queue_redraw())
+	mouse_exited.connect(func(): _hover = false; unhovered.emit(index); queue_redraw())
+
+
+func _ready() -> void:
+	if inventory:
+		inventory.changed.connect(queue_redraw)
+
+
+func get_slot():
+	if inventory == null or index < 0:
+		return null
+	return inventory.get_slot(index)
+
+
+func _draw() -> void:
+	var r := Rect2(Vector2.ZERO, size)
+	var bg := UIStyle.SLOT_HOVER if _hover else UIStyle.SLOT
+	draw_style_box(UIStyle.box(bg, 3, Color(1, 1, 1, 0.07)), r)
+	# inner bevel
+	draw_rect(Rect2(2, 2, size.x - 4, 1), Color(1, 1, 1, 0.04))
+	draw_rect(Rect2(2, size.y - 3, size.x - 4, 1), Color(0, 0, 0, 0.25))
+	var s = get_slot()
+	if s != null:
+		var data: ItemData = Items.get_item(s.id)
+		if data and data.icon:
+			var pad := size.x * 0.1
+			draw_texture_rect(data.icon, Rect2(pad, pad * 0.8, size.x - pad * 2, size.y - pad * 2), false)
+		if data and data.max_stack > 1:
+			var f := UIStyle.body_font()
+			var txt := UIStyle.format_qty(s.qty)
+			var fs := 15
+			var w := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			draw_string_outline(f, Vector2(size.x - w - 5, size.y - 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, 0.7))
+			draw_string(f, Vector2(size.x - w - 5, size.y - 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UIStyle.TEXT)
+	elif placeholder != "":
+		var f := UIStyle.title_font()
+		var w := f.get_string_size(placeholder, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_string(f, Vector2((size.x - w) * 0.5, size.y * 0.5 + 5), placeholder, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.16))
+	if hotkey != "":
+		draw_string(UIStyle.title_font(), Vector2(6, 17), hotkey, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.45))
+	if selected:
+		draw_style_box(UIStyle.box(Color(0, 0, 0, 0), 3, UIStyle.ACCENT, 2), r)
+		draw_rect(Rect2(6, size.y - 4, size.x - 12, 2), UIStyle.ACCENT)
+
+
+func _get_drag_data(_at: Vector2):
+	var s = get_slot()
+	if s == null:
+		return null
+	var data: ItemData = Items.get_item(s.id)
+	var prev := TextureRect.new()
+	prev.texture = data.icon
+	prev.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	prev.size = Vector2(64, 64)
+	prev.modulate = Color(1, 1, 1, 0.85)
+	prev.position = -prev.size * 0.5
+	var holder := Control.new()
+	holder.add_child(prev)
+	set_drag_preview(holder)
+	return {"type": "inv_slot", "index": index, "inventory": inventory}
+
+
+func _can_drop_data(_at: Vector2, data) -> bool:
+	return typeof(data) == TYPE_DICTIONARY and data.get("type") == "inv_slot" and data.inventory == inventory and index >= 0
+
+
+func _drop_data(_at: Vector2, data) -> void:
+	inventory.move(data.index, index)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and inventory and index >= 0:
+		inventory.split(index)
+		accept_event()

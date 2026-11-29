@@ -1,0 +1,95 @@
+class_name PlayerController
+extends CharacterBody3D
+## First-person movement: walk / sprint / crouch / jump with ground & air acceleration.
+
+signal landed(impact_speed: float)
+
+@export var walk_speed := 4.3
+@export var sprint_speed := 7.2
+@export var crouch_speed := 2.2
+@export var ground_accel := 11.0
+@export var ground_decel := 13.0
+@export var air_accel := 2.2
+@export var jump_velocity := 5.3
+@export var gravity := 15.5
+@export var stand_height := 1.8
+@export var crouch_height := 1.2
+@export var world_radius := 232.0
+
+@onready var head: PlayerCamera = $Head
+@onready var collider: CollisionShape3D = $Collider
+@onready var stats: PlayerStats = $Stats
+
+var is_sprinting := false
+var is_crouching := false
+var move_input := Vector2.ZERO
+var _was_on_floor := true
+var _prev_vy := 0.0
+
+
+func _ready() -> void:
+	floor_snap_length = 0.45
+	floor_max_angle = deg_to_rad(48.0)
+	Game.player = self
+
+
+func _physics_process(delta: float) -> void:
+	var playing := Game.is_playing()
+	move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back") if playing else Vector2.ZERO
+	is_crouching = playing and Input.is_action_pressed("crouch")
+	is_sprinting = playing and Input.is_action_pressed("sprint") and move_input.y < -0.1 and not is_crouching and stats.stamina > 1.0
+
+	var target_speed := walk_speed
+	if is_sprinting:
+		target_speed = sprint_speed
+	elif is_crouching:
+		target_speed = crouch_speed
+	if global_position.y < IslandMap.SEA_LEVEL - 0.6:
+		target_speed *= 0.55  # wading
+
+	var dir := (transform.basis * Vector3(move_input.x, 0, move_input.y))
+	dir.y = 0
+	dir = dir.normalized() * minf(move_input.length(), 1.0)
+	var target := dir * target_speed
+	var hvel := Vector3(velocity.x, 0, velocity.z)
+	var accel := ground_accel if is_on_floor() else air_accel
+	if is_on_floor() and dir.length() < 0.01:
+		accel = ground_decel
+	hvel = hvel.move_toward(target, accel * target_speed * delta / 4.0 + accel * delta)
+
+	if is_on_floor():
+		if playing and Input.is_action_just_pressed("jump") and not is_crouching:
+			velocity.y = jump_velocity
+			stats.on_jump()
+	else:
+		velocity.y -= gravity * delta
+
+	velocity.x = hvel.x
+	velocity.z = hvel.z
+	_prev_vy = velocity.y
+	move_and_slide()
+
+	if is_on_floor() and not _was_on_floor:
+		landed.emit(-_prev_vy)
+	_was_on_floor = is_on_floor()
+
+	# soft world boundary (the sea)
+	var flat := Vector2(global_position.x, global_position.z)
+	if flat.length() > world_radius:
+		flat = flat.normalized() * world_radius
+		global_position.x = flat.x
+		global_position.z = flat.y
+
+	# crouch collider
+	var cap := collider.shape as CapsuleShape3D
+	var want := crouch_height if is_crouching else stand_height
+	cap.height = move_toward(cap.height, want, delta * 4.0)
+	collider.position.y = cap.height * 0.5
+
+
+func horizontal_speed() -> float:
+	return Vector2(velocity.x, velocity.z).length()
+
+
+func get_yaw() -> float:
+	return rotation.y
