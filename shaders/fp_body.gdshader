@@ -1,6 +1,7 @@
 shader_type spatial;
 // Character material with model-space clipping and a clothing mask.
-// clip_mode 0 = full body, 1 = full body without the head (camera inside the head during the wake-up),
+// clip_mode 0 = full body, 1 = full body minus everything within 0.38 m of the camera (camera at the eyes
+//           during the wake-up; works in any pose, back faces hidden so no cut surfaces show),
 //           2 = arms only (first-person viewmodel).
 // The body mesh carries a vertex colour mask (R shirt, G jacket, B pants, A boots): skin under worn clothes
 // is discarded so it cannot poke through.
@@ -30,7 +31,7 @@ void fragment() {
 		bool keep = mpos.y > 0.85 && (abs(mpos.x) > 0.2 || mpos.z > 0.2);
 		if (!keep) discard;
 	} else if (clip_mode == 1) {
-		if (mpos.y > 1.54) discard;
+		if (length(VERTEX) < 0.38 || !FRONT_FACING) discard;
 	}
 	if (use_mask && dot(vmask, hide_mask) > 0.5) discard;
 	vec4 a = texture(albedo_tex, UV * uv_scale) * albedo_color;

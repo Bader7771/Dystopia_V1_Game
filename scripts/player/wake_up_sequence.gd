@@ -27,6 +27,7 @@ var _t := 0.0
 var _idle_t := 0.0
 var _cine_from: Transform3D
 var _clip_set := false
+var _head_hidden := false
 var _origin_y := 0.0
 
 
@@ -209,6 +210,9 @@ func _process(delta: float) -> void:
 	if not _clip_set and w > 0.35:
 		_clip_set = true
 		Outfit.set_clip(body.shadow_root, 1)   # no head geometry in front of the lens
+	if not _head_hidden and w > 0.85:
+		_head_hidden = true
+		Outfit.hide_head(body.shadow_root)
 	if progress >= 1.0:
 		_finish()
 

@@ -89,6 +89,17 @@ static func apply(root: Node, worn: Array) -> void:
 					m.set_shader_parameter("hide_mask", mask)
 
 
+const HEAD_PARTS := ["eyebrow", "low-poly", "short02"]
+
+## Hair / eyes / brows: keep their shadow but stop drawing them (camera about to enter the head).
+static func hide_head(root: Node) -> void:
+	for c in root.find_children("*", "MeshInstance3D", true, false):
+		var nm := String(c.name).to_lower()
+		for h in HEAD_PARTS:
+			if nm.contains(h):
+				(c as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+
 static func set_clip(root: Node, clip_mode: int) -> void:
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
