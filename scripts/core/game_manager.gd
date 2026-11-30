@@ -1,25 +1,46 @@
 extends Node
-## Global game state: play / inventory / paused, and mouse capture ownership.
+## Global game state: intro / play / inventory / paused, mouse capture ownership, the open loot container,
+## and the per-session world seed used by randomised scatter (rocks, loot).
 
 signal state_changed(new_state: int)
+signal notify(text: String, icon: Texture2D, kind: int)   ## HUD toast ("+20 Wood", "Inventory full", ...)
 
-enum State { LOADING, PLAYING, INVENTORY, PAUSED }
+enum State { LOADING, INTRO, PLAYING, INVENTORY, PAUSED }
+enum Note { GAIN, INFO, WARN }
 
 var state: int = State.LOADING
 var player: Node = null
+var container: Node = null          ## LootContainer currently open in the inventory screen (or null)
+var session_seed := 0               ## random per new game; fixed with  -- --seed=N
+var skip_intro := false             ## -- --skip-intro (development / some automated tests)
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	randomize()
+	session_seed = randi() % 1000000
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			session_seed = int(a.get_slice("=", 1))
+		elif a == "--skip-intro":
+			skip_intro = true
+	print("[Game] session seed ", session_seed)
 
 
 func set_state(s: int) -> void:
 	if s == state:
 		return
 	state = s
+	if s != State.INVENTORY and container:
+		var c := container
+		container = null
+		if c.has_method("on_closed"):
+			c.on_closed()
 	match s:
 		State.PLAYING:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		State.INTRO:
+			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
 		State.INVENTORY, State.PAUSED, State.LOADING:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	state_changed.emit(s)
@@ -29,7 +50,21 @@ func is_playing() -> bool:
 	return state == State.PLAYING
 
 
+## Open a loot container next to the player's inventory.
+func open_container(c: Node) -> void:
+	if state != State.PLAYING:
+		return
+	container = c
+	set_state(State.INVENTORY)
+
+
+func toast(text: String, icon: Texture2D = null, kind: int = Note.INFO) -> void:
+	notify.emit(text, icon, kind)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if state == State.INTRO or state == State.LOADING:
+		return
 	if event.is_action_pressed("inventory"):
 		if state == State.PLAYING:
 			set_state(State.INVENTORY)

@@ -7,11 +7,16 @@ extends Node3D
 ## Both are driven by CharacterAnimator.
 
 const MODEL := "res://assets/models/character/survivor.glb"
-const FP_SHADER := preload("res://shaders/fp_body.gdshader")
+
+const SWING_TIME := 0.42
+const SWING_HIT_AT := 0.2  ## seconds into the swing when the tool head meets the target
 
 @export var view_offset := Vector3(0.0, -1.66, 0.12)
 
 var animator := CharacterAnimator.new()
+var shadow_root: Node3D
+var view_arms: Node3D
+var cinematic := false
 var shadow_skel: Skeleton3D
 var view_skel: Skeleton3D
 var held_root: Node3D
@@ -25,18 +30,18 @@ var _sway := Vector2.ZERO
 
 func _ready() -> void:
 	var scene: PackedScene = load(MODEL)
-	var shadow_body := _spawn(scene, "ShadowBody", self)
-	shadow_skel = _find_skeleton(shadow_body)
-	_configure(shadow_body, 0, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	shadow_root = _spawn(scene, "ShadowBody", self)
+	shadow_skel = _find_skeleton(shadow_root)
+	Outfit.prepare(shadow_root, 0, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 
 	var cam: Camera3D = get_parent().get_node("Head/Camera")
 	_view_root = Node3D.new()
 	_view_root.name = "ViewModel"
 	cam.add_child(_view_root)
-	var arms := _spawn(scene, "ViewArms", _view_root)
-	view_skel = _find_skeleton(arms)
-	_configure(arms, 2, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	arms.position = Vector3(-view_offset.x, view_offset.y, view_offset.z)
+	view_arms = _spawn(scene, "ViewArms", _view_root)
+	view_skel = _find_skeleton(view_arms)
+	Outfit.prepare(view_arms, 2, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	view_arms.position = Vector3(-view_offset.x, view_offset.y, view_offset.z)
 
 	animator.setup(shadow_skel)
 	held_root = Node3D.new()
@@ -62,31 +67,22 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 	return null
 
 
-## Replace imported materials with the clip shader (keeps the original textures).
-func _configure(root: Node, clip_mode: int, shadow: int) -> void:
-	for c in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := c as MeshInstance3D
-		mi.cast_shadow = shadow
-		var nm := String(mi.name).to_lower()
-		var is_head_part := nm.contains("eyebrow") or nm.contains("low-poly") or nm.contains("short02")
-		if clip_mode != 0 and is_head_part:
-			mi.visible = false
-			continue
-		if clip_mode == 0:
-			continue
-		for s in mi.mesh.get_surface_count():
-			var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			var m := ShaderMaterial.new()
-			m.shader = FP_SHADER
-			m.set_shader_parameter("clip_mode", clip_mode)
-			if src:
-				m.set_shader_parameter("albedo_tex", src.albedo_texture)
-				m.set_shader_parameter("albedo_color", src.albedo_color)
-				if src.normal_enabled and src.normal_texture:
-					m.set_shader_parameter("normal_tex", src.normal_texture)
-					m.set_shader_parameter("has_normal", true)
-				m.set_shader_parameter("alpha_cut", src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)
-			mi.set_surface_override_material(s, m)
+## Show the worn clothing on the world body and the first-person arms.
+func apply_outfit(worn: Array) -> void:
+	Outfit.apply(shadow_root, worn)
+	Outfit.apply(view_arms, worn)
+
+
+## Cinematic mode (wake-up): the full body is rendered (not just its shadow), posed from outside,
+## and the first-person arms are hidden.
+func set_cinematic(on: bool) -> void:
+	cinematic = on
+	_view_root.visible = not on
+	Outfit.set_shadow(shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	if not on:
+		Outfit.set_clip(shadow_root, 0)
+		shadow_root.transform = Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+		animator.hold_blend = 0.0
 
 
 func set_held_item(id: StringName) -> void:
@@ -99,7 +95,7 @@ func set_held_item(id: StringName) -> void:
 	if id == &"":
 		return
 	var data: ItemData = Items.get_item(id)
-	if data and data.held_model:
+	if data and data.held_model and data.is_holdable():
 		_held_node = data.held_model.instantiate() as Node3D
 		held_root.add_child(_held_node)
 		for mi in _held_node.find_children("*", "MeshInstance3D", true, false):
@@ -119,12 +115,18 @@ func held_item() -> StringName:
 	return _held_id
 
 
-func play_swing() -> void:
-	if not is_holding() or animator.swing > 0.0:
-		return
+func can_swing() -> bool:
+	return is_holding() and animator.swing <= 0.0 and animator.hold_blend > 0.6
+
+
+## Starts a tool swing. Returns false if a swing is already running or nothing is held.
+func play_swing() -> bool:
+	if not can_swing():
+		return false
 	var tw := create_tween()
-	tw.tween_property(animator, "swing", 1.0, 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(animator, "swing", 1.0, SWING_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_callback(func(): animator.swing = 0.0)
+	return true
 
 
 func _update_held() -> void:
@@ -143,6 +145,8 @@ func add_look_sway(rel: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	if cinematic:
+		return
 	var v := player.velocity
 	var local_v := player.global_transform.basis.inverse() * v
 	var fwd := -1.0 if local_v.z > 0.3 else 1.0

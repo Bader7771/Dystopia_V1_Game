@@ -188,3 +188,33 @@ static func apply(skel: Skeleton3D, pose: Dictionary) -> void:
 static func _rx(a: float) -> Quaternion: return Quaternion(Vector3.RIGHT, a)
 static func _ry(a: float) -> Quaternion: return Quaternion(Vector3.UP, a)
 static func _rz(a: float) -> Quaternion: return Quaternion(Vector3.BACK, a)
+
+
+# -------- external posing (wake-up sequence)
+
+## Model-space rotation deltas of the standing idle pose (what _body_rotations gives at rest).
+func idle_rotations() -> Dictionary:
+	return {
+		"thigh_l": _rz(0.03), "thigh_r": _rz(-0.03), "calf_l": _rx(0.06), "calf_r": _rx(0.06),
+		"foot_l": _rx(-0.083), "foot_r": _rx(-0.083),
+		"upperarm_l": _rx(-0.05) * _rz(-0.52), "lowerarm_l": _rx(0.45),
+		"upperarm_r": _rx(-0.05) * _rz(0.52), "lowerarm_r": _rx(0.45),
+	}
+
+
+## Local bone poses for a dictionary of model-space rotation deltas (see the class comment).
+func solve_rotations(R: Dictionary) -> Dictionary:
+	return _solve(R, {})
+
+
+func bone_rest_position(bone: String) -> Vector3:
+	return _gpos.get(bone, Vector3.ZERO)
+
+
+func bone_rest_rotation(bone: String) -> Quaternion:
+	return _grest.get(bone, Quaternion.IDENTITY)
+
+
+static func rx(a: float) -> Quaternion: return _rx(a)
+static func ry(a: float) -> Quaternion: return _ry(a)
+static func rz(a: float) -> Quaternion: return _rz(a)

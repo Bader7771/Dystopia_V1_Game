@@ -4,6 +4,7 @@ extends Control
 
 signal hovered(slot_index: int)
 signal unhovered(slot_index: int)
+signal activated(slot: SlotUI)   ## double-click
 
 var inventory: Inventory
 var index := -1
@@ -82,14 +83,22 @@ func _get_drag_data(_at: Vector2):
 
 
 func _can_drop_data(_at: Vector2, data) -> bool:
-	return typeof(data) == TYPE_DICTIONARY and data.get("type") == "inv_slot" and data.inventory == inventory and index >= 0
+	if typeof(data) != TYPE_DICTIONARY or data.get("type") != "inv_slot" or inventory == null or index < 0:
+		return false
+	var src: Inventory = data.inventory
+	var s = src.get_slot(data.index)
+	return s != null and inventory.accepts(index, s.id)
 
 
 func _drop_data(_at: Vector2, data) -> void:
-	inventory.move(data.index, index)
+	if inventory.transfer(data.inventory, data.index, index):
+		Sfx.play("cloth", -10.0, 0.15)
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and inventory and index >= 0:
 		inventory.split(index)
+		accept_event()
+	elif event is InputEventMouseButton and event.pressed and event.double_click and event.button_index == MOUSE_BUTTON_LEFT and inventory and index >= 0:
+		activated.emit(self)
 		accept_event()

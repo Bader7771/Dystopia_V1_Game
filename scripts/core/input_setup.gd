@@ -10,6 +10,7 @@ const BINDINGS := {
 	"sprint": [KEY_SHIFT],
 	"crouch": [KEY_CTRL, KEY_C],
 	"inventory": [KEY_TAB, KEY_I],
+	"interact": [KEY_E],
 	"pause": [KEY_ESCAPE],
 	"hotbar_1": [KEY_1], "hotbar_2": [KEY_2], "hotbar_3": [KEY_3],
 	"hotbar_4": [KEY_4], "hotbar_5": [KEY_5], "hotbar_6": [KEY_6],

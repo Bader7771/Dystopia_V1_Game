@@ -1,6 +1,7 @@
 class_name HUD
 extends Control
-## In-game HUD: crosshair, health / hunger / thirst, hotbar, selected-item toast and pause overlay.
+## In-game HUD: crosshair, health / hunger / thirst, hotbar, selected-item toast, pause overlay,
+## aimed-at resource info, interaction prompt, notification feed, and the wake-up intro prompt.
 
 var stats: PlayerStats
 var interaction: PlayerInteraction
@@ -11,6 +12,12 @@ var _toast_t := 0.0
 var _hint: Label
 var _hint_t := 9.0
 var _pause: Control
+var _gameplay: Control          # everything hidden during the intro
+var _crosshair: Crosshair
+var _target: TargetInfo
+var _prompt: InteractPrompt
+var _feed: VBoxContainer
+var _intro: IntroOverlay
 
 
 func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
@@ -19,7 +26,16 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	add_child(Crosshair.new())
+	_gameplay = Control.new()
+	_gameplay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_gameplay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_gameplay)
+	_crosshair = Crosshair.new()
+	_gameplay.add_child(_crosshair)
+	_target = TargetInfo.new()
+	_gameplay.add_child(_target)
+	_prompt = InteractPrompt.new()
+	_gameplay.add_child(_prompt)
 
 	# vitals, bottom-right
 	var vit := VBoxContainer.new()
@@ -27,7 +43,7 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	vit.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	vit.offset_left = -250; vit.offset_top = -118; vit.offset_right = -24; vit.offset_bottom = -24
 	vit.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	add_child(vit)
+	_gameplay.add_child(vit)
 	for spec in [["health", UIStyle.HEALTH], ["food", UIStyle.FOOD], ["water", UIStyle.WATER]]:
 		var b := StatBar.new(spec[0], spec[1])
 		vit.add_child(b)
@@ -39,7 +55,7 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	hb.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	var w := 6 * 70 + 5 * 5
 	hb.offset_left = -w / 2.0; hb.offset_right = w / 2.0; hb.offset_top = -94; hb.offset_bottom = -24
-	add_child(hb)
+	_gameplay.add_child(hb)
 	for i in Inventory.HOTBAR_SIZE:
 		var s := SlotUI.new(interaction.inventory, i, 70)
 		s.hotkey = str(i + 1)
@@ -52,17 +68,33 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_toast.offset_left = -200; _toast.offset_right = 200; _toast.offset_top = -130; _toast.offset_bottom = -100
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(_toast)
+	_gameplay.add_child(_toast)
 
-	_hint = UIStyle.label("WASD move  ·  SHIFT sprint  ·  SPACE jump  ·  CTRL crouch  ·  TAB inventory  ·  1-6 / wheel hotbar  ·  LMB swing  ·  ESC pause", 15, UIStyle.TEXT_DIM)
+	_hint = UIStyle.label("WASD move  ·  SHIFT sprint  ·  SPACE jump  ·  CTRL crouch  ·  E interact  ·  TAB inventory  ·  1-6 / wheel hotbar  ·  LMB swing / use  ·  ESC pause", 15, UIStyle.TEXT_DIM)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_hint.position = Vector2(24, 20)
-	add_child(_hint)
+	_gameplay.add_child(_hint)
+
+	# notification feed, bottom-right above the vitals
+	_feed = VBoxContainer.new()
+	_feed.alignment = BoxContainer.ALIGNMENT_END
+	_feed.add_theme_constant_override("separation", 4)
+	_feed.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_feed.offset_left = -300; _feed.offset_right = -24; _feed.offset_top = -330; _feed.offset_bottom = -128
+	_feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_feed)
+	Game.notify.connect(_on_notify)
+
+	_intro = IntroOverlay.new()
+	add_child(_intro)
 
 	_pause = _make_pause()
 	add_child(_pause)
 	Game.state_changed.connect(_on_state)
+	interaction.target_changed.connect(_on_target)
 	_on_hotbar(interaction.active_slot)
+	_on_state(Game.state)
 
 
 func _on_hotbar(i: int) -> void:
@@ -76,10 +108,41 @@ func _on_hotbar(i: int) -> void:
 
 func _on_state(s: int) -> void:
 	_pause.visible = s == Game.State.PAUSED
-	# hide the hotbar / crosshair while the full inventory is open (it has its own belt row)
-	for c in get_children():
-		if c is Crosshair:
-			c.visible = s == Game.State.PLAYING
+	_crosshair.visible = s == Game.State.PLAYING
+	var intro := s == Game.State.INTRO or s == Game.State.LOADING
+	if intro:
+		_gameplay.visible = false
+		_gameplay.modulate.a = 0.0
+	elif not _gameplay.visible:
+		_gameplay.visible = true
+		_hint_t = 12.0
+		create_tween().tween_property(_gameplay, "modulate:a", 1.0, 1.2)
+	_on_target()
+
+
+func _on_target() -> void:
+	var playing := Game.state == Game.State.PLAYING
+	var res := interaction.target_resource if playing else null
+	var inter := interaction.target_interactable if playing else null
+	_target.set_target(res, interaction)
+	_prompt.set_text(inter.interact_prompt() if inter else "")
+	_crosshair.active = res != null or inter != null
+	_crosshair.queue_redraw()
+
+
+func _on_notify(text: String, icon: Texture2D, kind: int) -> void:
+	# merge repeated gains of the same item ("+20 Wood" twice -> "+40 Wood")
+	if kind == Game.Note.GAIN and text.begins_with("+") and text.contains(" "):
+		var nm := text.substr(text.find(" ") + 1)
+		var amt := text.substr(1, text.find(" ") - 1)
+		for c in _feed.get_children():
+			if c is Notice and c.item_name == nm and c.age < 2.5 and amt.is_valid_int() and c.amount > 0:
+				c.add_amount(int(amt))
+				return
+	var n := Notice.new(text, icon, kind)
+	_feed.add_child(n)
+	while _feed.get_child_count() > 5:
+		_feed.get_child(0).free()
 
 
 func _process(delta: float) -> void:
@@ -91,6 +154,10 @@ func _process(delta: float) -> void:
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_hint_t -= delta
 	_hint.modulate.a = clampf(_hint_t / 2.0, 0.0, 1.0)
+	if Game.state == Game.State.PLAYING and interaction.target_resource:
+		_target.refresh(interaction)
+	var wake := get_tree().current_scene.get_node_or_null("WakeUp") as WakeUpSequence
+	_intro.update_from(wake, delta)
 
 
 func _make_pause() -> Control:
@@ -116,6 +183,8 @@ func _make_pause() -> Control:
 # ---------------------------------------------------------------- widgets
 
 class Crosshair extends Control:
+	var active := false
+
 	func _init() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -123,6 +192,224 @@ class Crosshair extends Control:
 	func _draw() -> void:
 		draw_circle(Vector2.ZERO, 3.2, Color(0, 0, 0, 0.35))
 		draw_circle(Vector2.ZERO, 2.0, Color(1, 1, 1, 0.9))
+		if active:  # subtle ring when aiming at something usable
+			draw_arc(Vector2.ZERO, 9.0, 0, TAU, 32, Color(0, 0, 0, 0.3), 3.0, true)
+			draw_arc(Vector2.ZERO, 9.0, 0, TAU, 32, Color(1, 1, 1, 0.75), 1.4, true)
+
+
+## Name and remaining health of the aimed-at tree / deposit, under the crosshair.
+class TargetInfo extends Control:
+	var _name := ""
+	var _frac := 1.0
+	var _shown := 1.0
+	var _hp := ""
+	var _note := ""
+	var _note_col := UIStyle.TEXT_DIM
+	var _flash := 0.0
+	var _alpha := 0.0
+	var _want := false
+
+	func _init() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		offset_left = -120; offset_right = 120; offset_top = 26; offset_bottom = 84
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_target(res: ResourceNode, inter: PlayerInteraction) -> void:
+		_want = res != null
+		if res:
+			if res.display_name != _name:
+				_shown = res.health_frac()
+			_name = res.display_name.to_upper()
+			refresh(inter)
+
+	func refresh(inter: PlayerInteraction) -> void:
+		var res := inter.target_resource
+		if res == null:
+			return
+		var f := res.health_frac()
+		if f < _frac - 0.001:
+			_flash = 1.0
+		_frac = f
+		_hp = "%d / %d" % [ceili(res.health), int(res.max_health)]
+		var held := inter.body.held_item()
+		if held != res.tool:
+			_note = "Needs a %s" % Items.get_item(res.tool).display_name
+			_note_col = Color(0.9, 0.55, 0.4)
+		elif inter.target_distance > PlayerInteraction.HIT_REACH:
+			_note = "Move closer"
+			_note_col = UIStyle.TEXT_DIM
+		else:
+			_note = ""
+
+	func _process(delta: float) -> void:
+		_alpha = move_toward(_alpha, 1.0 if _want else 0.0, delta * 6.0)
+		_shown = lerpf(_shown, _frac, minf(1.0, delta * 10.0))
+		_flash = maxf(0.0, _flash - delta * 3.0)
+		modulate.a = _alpha
+		if _alpha > 0.0:
+			queue_redraw()
+
+	func _draw() -> void:
+		var f := UIStyle.title_font()
+		var w := size.x
+		var tw := f.get_string_size(_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		draw_string_outline(f, Vector2((w - tw) * 0.5, 14), _name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 3, Color(0, 0, 0, 0.55))
+		draw_string(f, Vector2((w - tw) * 0.5, 14), _name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UIStyle.TEXT)
+		var bw := 150.0
+		var bx := (w - bw) * 0.5
+		draw_rect(Rect2(bx - 1, 21, bw + 2, 7), Color(0, 0, 0, 0.55))
+		draw_rect(Rect2(bx, 22, bw * _shown, 5), Color(1, 0.95, 0.85, 0.35 + 0.5 * _flash))
+		draw_rect(Rect2(bx, 22, bw * _frac, 5), UIStyle.ACCENT.lerp(Color(1, 0.9, 0.7), _flash * 0.6))
+		var b := UIStyle.body_font()
+		var hw := b.get_string_size(_hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_string_outline(b, Vector2((w - hw) * 0.5, 42), _hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.5))
+		draw_string(b, Vector2((w - hw) * 0.5, 42), _hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UIStyle.TEXT_DIM)
+		if _note != "":
+			var nw := b.get_string_size(_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			draw_string_outline(b, Vector2((w - nw) * 0.5, 58), _note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.55))
+			draw_string(b, Vector2((w - nw) * 0.5, 58), _note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, _note_col)
+
+
+## "[E] Collect Wood ×20" under the crosshair.
+class InteractPrompt extends Control:
+	var _text := ""
+	var _alpha := 0.0
+
+	func _init() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		offset_left = -200; offset_right = 200; offset_top = 30; offset_bottom = 62
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_text(t: String) -> void:
+		if t != "":
+			_text = t
+		set_meta("want", t != "")
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		_alpha = move_toward(_alpha, 1.0 if get_meta("want", false) else 0.0, delta * 8.0)
+		modulate.a = _alpha
+
+	func _draw() -> void:
+		if _text == "":
+			return
+		var f := UIStyle.body_font()
+		var tf := UIStyle.title_font()
+		var tw := f.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var key := 24.0
+		var total := key + 9 + tw
+		var x0 := (size.x - total) * 0.5
+		draw_style_box(UIStyle.box(Color(0.06, 0.06, 0.055, 0.6), 4, Color(1, 1, 1, 0.06)), Rect2(x0 - 8, 2, total + 16, 30))
+		draw_style_box(UIStyle.box(Color(0.92, 0.88, 0.8, 0.95), 3, Color(0, 0, 0, 0)), Rect2(x0, 6, key, 22))
+		var kw := tf.get_string_size("E", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		draw_string(tf, Vector2(x0 + (key - kw) * 0.5, 23), "E", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.1, 0.1, 0.09))
+		draw_string_outline(f, Vector2(x0 + key + 9, 23), _text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 3, Color(0, 0, 0, 0.5))
+		draw_string(f, Vector2(x0 + key + 9, 23), _text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UIStyle.TEXT)
+
+
+## One line of the notification feed: icon + "+20 Wood", slides in, fades out.
+class Notice extends Control:
+	var text := ""
+	var icon: Texture2D
+	var kind := 0
+	var age := 0.0
+	var item_name := ""
+	var amount := 0
+	const LIFE := 3.6
+
+	func _init(t: String, ic: Texture2D, k: int) -> void:
+		text = t
+		icon = ic
+		kind = k
+		custom_minimum_size = Vector2(276, 34)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if t.begins_with("+") and t.contains(" ") and t.substr(1, t.find(" ") - 1).is_valid_int():
+			amount = int(t.substr(1, t.find(" ") - 1))
+			item_name = t.substr(t.find(" ") + 1)
+
+	func add_amount(n: int) -> void:
+		amount += n
+		text = "+%d %s" % [amount, item_name]
+		age = 0.0
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		age += delta
+		var a_in := clampf(age / 0.18, 0.0, 1.0)
+		var a_out := clampf((LIFE - age) / 0.6, 0.0, 1.0)
+		modulate.a = a_in * a_out
+		position.x = (1.0 - a_in) * 40.0 if size.x > 0 else 0.0
+		if age > LIFE:
+			queue_free()
+
+	func _draw() -> void:
+		var col := UIStyle.TEXT
+		var accent := Color(0.55, 0.72, 0.38)
+		if kind == Game.Note.WARN:
+			accent = Color(0.86, 0.36, 0.26)
+		elif kind == Game.Note.INFO:
+			accent = UIStyle.ACCENT
+		draw_style_box(UIStyle.box(Color(0.06, 0.06, 0.055, 0.72), 3, Color(1, 1, 1, 0.05)), Rect2(Vector2.ZERO, size))
+		draw_rect(Rect2(0, 0, 3, size.y), accent)
+		var x := 12.0
+		if icon:
+			draw_texture_rect(icon, Rect2(10, 2, 30, 30), false)
+			x = 48.0
+		var f := UIStyle.title_font()
+		var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		draw_string(f, Vector2(size.x - tw - 12, 23), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, col)
+
+
+## Letterbox bars and the "PRESS SPACE TO WAKE UP" prompt of the intro.
+class IntroOverlay extends Control:
+	var _bars := 0.0
+	var _prompt := 0.0
+	var _t := 0.0
+
+	func _init() -> void:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func update_from(wake: WakeUpSequence, delta: float) -> void:
+		_t += delta
+		var intro := Game.state == Game.State.INTRO and wake != null
+		var bars_want := 1.0 if intro and not wake.waking else 0.0
+		if intro and wake.waking:
+			bars_want = 1.0 - smoothstep(0.0, 0.35, wake.progress)
+		_bars = move_toward(_bars, bars_want, delta * 1.5)
+		var p_want := 1.0 if intro and wake.waiting else 0.0
+		_prompt = move_toward(_prompt, p_want, delta * (1.2 if p_want > 0.0 else 4.0))
+		visible = _bars > 0.0 or _prompt > 0.0
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var h := size.y * 0.085 * _bars
+		draw_rect(Rect2(0, 0, size.x, h), Color(0, 0, 0, 0.92))
+		draw_rect(Rect2(0, size.y - h, size.x, h), Color(0, 0, 0, 0.92))
+		if _prompt <= 0.0:
+			return
+		var pulse := 0.72 + 0.28 * sin(_t * 2.4)
+		var a := _prompt * pulse
+		var f := UIStyle.title_font()
+		var fs := 17
+		var lead := "PRESS"
+		var key := "SPACE"
+		var tail := "TO WAKE UP"
+		var lw := f.get_string_size(lead, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var kw := f.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2).x + 22
+		var tw := f.get_string_size(tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var gap := 12.0
+		var total := lw + gap + kw + gap + tw
+		var x := (size.x - total) * 0.5
+		var y := size.y - size.y * 0.085 * 0.5 - 4 if _bars > 0.5 else size.y - 60
+		var white := Color(0.92, 0.89, 0.82, a)
+		draw_string(f, Vector2(x, y + 6), lead, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, white)
+		x += lw + gap
+		draw_style_box(UIStyle.box(Color(0, 0, 0, 0), 3, Color(0.92, 0.89, 0.82, a * 0.85), 1), Rect2(x, y - 13, kw, 26))
+		draw_string(f, Vector2(x + 11, y + 5), key, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2, Color(UIStyle.ACCENT, a))
+		x += kw + gap
+		draw_string(f, Vector2(x, y + 6), tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, white)
 
 
 class StatBar extends Control:

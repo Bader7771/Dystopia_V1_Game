@@ -6,6 +6,8 @@ var map: IslandMap
 var rng := RandomNumberGenerator.new()
 var _shape_cache := {}
 var _avoid: Array[Vector3] = []
+var placed: Array = []   ## [Vector3 position, float radius] of every solid prop, so later scatter can avoid them
+var stump_meshes: Array = []
 
 
 func build(island: IslandMap, trees: Array[Vector3]) -> void:
@@ -24,6 +26,7 @@ func build(island: IslandMap, trees: Array[Vector3]) -> void:
 	var logs := _meshes(N + "dead_tree_trunk/dead_tree_trunk.gltf")
 	var branches := _meshes(N + "dry_branches_medium_01/dry_branches_medium_01.gltf")
 
+	stump_meshes = stumps
 	var t := Time.get_ticks_msec()
 	_scatter("Rocks", rocks, 170, 0.5, 1.9, 3.0, 34.0, 0.7, func(f, h): return 0.35 + f * 0.4, true, 0.25)
 	_scatter("Boulders", boulders, 70, 1.4, 3.4, 8.0, 95.0, 0.5, func(f, h): return smoothstep(10.0, 30.0, h) * 0.85 + 0.08, true, 0.35)
@@ -61,6 +64,9 @@ func _convex(mesh: Mesh) -> Shape3D:
 
 
 func _place(parent: Node3D, mesh: Mesh, xf: Transform3D, collide: bool, trimesh := false) -> void:
+	if collide:
+		var sz := mesh.get_aabb().size * xf.basis.get_scale()
+		placed.append([xf.origin, maxf(sz.x, sz.z) * 0.5])
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.transform = xf
@@ -91,6 +97,8 @@ func _scatter(nm: String, meshes: Array, count: int, smin: float, smax: float, h
 		if n.y < min_ny:
 			continue
 		if Vector2(x, z).distance_to(IslandMap.SPAWN) < IslandMap.SPAWN_CLEARING_RADIUS - 2.0 and nm != "Branches":
+			continue
+		if map.wake_dist(x, z) < IslandMap.WAKE_CLEAR_RADIUS - 1.0:
 			continue
 		if rng.randf() > weight.call(map.forest_at(x, z), h):
 			continue

@@ -1,17 +1,26 @@
 class_name Inventory
 extends RefCounted
-## Slot-based container. Slots 0..HOTBAR_SIZE-1 are the hotbar; the rest are the main grid.
+## Slot-based container, used for the player and for loot containers.
+## Player layout: slots 0..HOTBAR_SIZE-1 are the hotbar (belt), then the main grid (backpack), then
+## EQUIP_SIZE equipment slots (shirt, jacket, legs, feet) that only accept matching clothing.
+## A loot container is a plain grid: Inventory.new(n, false).
 
 signal changed
 
 const HOTBAR_SIZE := 6
 const MAIN_SIZE := 30
+const EQUIP_SIZE := 4
+const EQUIP_START := HOTBAR_SIZE + MAIN_SIZE
 
 var slots: Array = []  # each: { "id": StringName, "qty": int } or null
+var storage_size := 0  # slots that hold anything (hotbar + backpack, or the whole container)
+var player_layout := true
 
 
-func _init() -> void:
-	slots.resize(HOTBAR_SIZE + MAIN_SIZE)
+func _init(n_storage: int = HOTBAR_SIZE + MAIN_SIZE, is_player: bool = true) -> void:
+	player_layout = is_player
+	storage_size = n_storage
+	slots.resize(n_storage + (EQUIP_SIZE if is_player else 0))
 	slots.fill(null)
 
 
@@ -23,13 +32,48 @@ func get_slot(i: int):
 	return slots[i]
 
 
-## Adds items, filling existing stacks first, then empty slots (main grid first for resources,
-## hotbar first for tools). Returns the amount that did not fit.
+func is_equip_slot(i: int) -> bool:
+	return player_layout and i >= EQUIP_START
+
+
+## Equipment slot index for an equip-slot kind (ItemData.Slot), or -1.
+func equip_index(kind: int) -> int:
+	return EQUIP_START + kind if player_layout and kind >= 0 else -1
+
+
+## Can item `id` be placed into slot `i`?
+func accepts(i: int, id: StringName) -> bool:
+	if i < 0 or i >= slots.size():
+		return false
+	if not is_equip_slot(i):
+		return true
+	var d: ItemData = Items.get_item(id)
+	return d != null and d.category == ItemData.Category.CLOTHING and EQUIP_START + d.equip_slot == i
+
+
+## How many of `id` would fit into storage right now.
+func space_for(id: StringName) -> int:
+	var data: ItemData = Items.get_item(id)
+	if data == null:
+		return 0
+	var n := 0
+	for i in storage_size:
+		var s = slots[i]
+		if s == null:
+			n += data.max_stack
+		elif s.id == id:
+			n += data.max_stack - s.qty
+	return n
+
+
+## Adds items, filling existing stacks first, then empty slots (backpack first for resources and clothing,
+## hotbar first for tools). Never touches equipment slots. Returns the amount that did not fit.
 func add_item(id: StringName, qty: int) -> int:
 	var data: ItemData = Items.get_item(id)
 	if data == null or qty <= 0:
 		return qty
-	for i in slots.size():
+	var start := qty
+	for i in storage_size:
 		var s = slots[i]
 		if s != null and s.id == id and s.qty < data.max_stack:
 			var take: int = min(qty, data.max_stack - s.qty)
@@ -38,9 +82,9 @@ func add_item(id: StringName, qty: int) -> int:
 			if qty == 0:
 				changed.emit()
 				return 0
-	var order := range(slots.size())
-	if data.category == ItemData.Category.RESOURCE:
-		order = range(HOTBAR_SIZE, slots.size()) + range(HOTBAR_SIZE)
+	var order := range(storage_size)
+	if player_layout and not data.is_holdable():
+		order = range(HOTBAR_SIZE, storage_size) + range(HOTBAR_SIZE)
 	for i in order:
 		if slots[i] == null:
 			var take: int = min(qty, data.max_stack)
@@ -48,8 +92,22 @@ func add_item(id: StringName, qty: int) -> int:
 			qty -= take
 			if qty == 0:
 				break
-	changed.emit()
+	if qty != start:
+		changed.emit()
 	return qty
+
+
+## Removes up to qty from slot i. Returns the amount removed.
+func take_from(i: int, qty: int) -> int:
+	var s = slots[i]
+	if s == null:
+		return 0
+	var n: int = min(qty, s.qty)
+	s.qty -= n
+	if s.qty <= 0:
+		slots[i] = null
+	changed.emit()
+	return n
 
 
 func count(id: StringName) -> int:
@@ -60,31 +118,89 @@ func count(id: StringName) -> int:
 	return n
 
 
-## Move/merge/swap from one slot to another (drag & drop).
+## Move/merge/swap from one slot to another (drag & drop inside this inventory).
 func move(from: int, to: int) -> void:
-	if from == to or slots[from] == null:
-		return
-	var a = slots[from]
+	transfer(self, from, to)
+
+
+## Move/merge/swap from slot `from` of inventory `src` into slot `to` of this inventory.
+## Equipment slots only accept matching clothing; a swap that would put the wrong item into an
+## equipment slot is refused. Returns true if anything moved.
+func transfer(src: Inventory, from: int, to: int) -> bool:
+	if (src == self and from == to) or src.slots[from] == null:
+		return false
+	var a = src.slots[from]
 	var b = slots[to]
+	if not accepts(to, a.id):
+		return false
 	if b != null and b.id == a.id:
 		var data: ItemData = Items.get_item(a.id)
 		var take: int = min(a.qty, data.max_stack - b.qty)
+		if take <= 0:
+			return false
 		b.qty += take
 		a.qty -= take
 		if a.qty <= 0:
-			slots[from] = null
+			src.slots[from] = null
 	else:
+		if b != null and not src.accepts(from, b.id):
+			return false
 		slots[to] = a
-		slots[from] = b
+		src.slots[from] = b
 	changed.emit()
+	if src != self:
+		src.changed.emit()
+	return true
 
 
-## Split half of a stack into the first empty slot.
+## Move a whole stack from `src` slot into this inventory wherever it fits. Returns true if anything moved.
+func quick_add_from(src: Inventory, from: int) -> bool:
+	var s = src.slots[from]
+	if s == null:
+		return false
+	var left := add_item(s.id, s.qty)
+	if left == s.qty:
+		return false
+	src.slots[from] = null if left == 0 else {"id": s.id, "qty": left}
+	src.changed.emit()
+	return true
+
+
+## Equip the clothing in slot i (swapping out anything already worn), or unequip it if i is an
+## equipment slot. Returns true on success.
+func toggle_equip(i: int) -> bool:
+	var s = slots[i]
+	if s == null or not player_layout:
+		return false
+	if is_equip_slot(i):
+		for j in range(HOTBAR_SIZE, storage_size) + range(HOTBAR_SIZE):
+			if slots[j] == null:
+				return transfer(self, i, j)
+		return false
+	var d: ItemData = Items.get_item(s.id)
+	if d.category != ItemData.Category.CLOTHING:
+		return false
+	return transfer(self, i, equip_index(d.equip_slot))
+
+
+## Item ids currently worn.
+func equipped() -> Array[StringName]:
+	var out: Array[StringName] = []
+	if not player_layout:
+		return out
+	for i in range(EQUIP_START, slots.size()):
+		if slots[i] != null:
+			out.append(slots[i].id)
+	return out
+
+
+## Split half of a stack into the first empty storage slot.
 func split(i: int) -> void:
 	var s = slots[i]
 	if s == null or s.qty < 2:
 		return
-	for j in range(HOTBAR_SIZE, slots.size()) + range(HOTBAR_SIZE):
+	var order := range(HOTBAR_SIZE, storage_size) + range(HOTBAR_SIZE) if player_layout else range(storage_size)
+	for j in order:
 		if slots[j] == null:
 			var half: int = s.qty / 2
 			s.qty -= half

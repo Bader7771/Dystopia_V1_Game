@@ -8,7 +8,8 @@ const HALF := SIZE / 2
 const N := SIZE + 1           # height samples per side (1 m spacing)
 const SEA_LEVEL := 0.0
 const SPAWN := Vector2(38.0, 62.0)
-const SPAWN_CLEARING_RADIUS := 16.0
+const SPAWN_CLEARING_RADIUS := 16.0   # the old camp clearing (campfire) around SPAWN
+const WAKE_CLEAR_RADIUS := 9.0         # kept free of trees / rocks around the beach where the player wakes up
 
 var heights := PackedFloat32Array()
 var forest := PackedFloat32Array()   # 0..1 per sample
@@ -23,6 +24,10 @@ var _forest := FastNoiseLite.new()
 var _var := FastNoiseLite.new()
 var _warp := FastNoiseLite.new()
 var _spawn_h := 0.0
+
+## Where the survivor wakes up: on the grass just above a beach, and the direction to the sea.
+var wake_spot := Vector2.ZERO
+var wake_sea_dir := Vector2(0, 1)
 
 
 func _init(seed_value: int = 1337) -> void:
@@ -59,7 +64,58 @@ func generate() -> void:
 			forest[k] = f
 			variation[k] = clamp(_var.get_noise_2d(x, z) * 0.9 + 0.5, 0.0, 1.0)
 			dirt[k] = smoothstep(0.42, 0.62, _detail.get_noise_2d(x * 0.8 + 500.0, z * 0.8))
-	print("[IslandMap] generated in %d ms" % (Time.get_ticks_msec() - t0))
+	_find_wake_spot()
+	_clear_forest_around(wake_spot, WAKE_CLEAR_RADIUS + 4.0, 12.0)
+	print("[IslandMap] generated in %d ms, wake spot %s" % [Time.get_ticks_msec() - t0, str(wake_spot)])
+
+
+## Scan the coast for a gently sloping grassy spot right above the sand with open sea in front of it.
+## Prefers the side of the island facing the old camp so the first walk inland finds it.
+func _find_wake_spot() -> void:
+	var best := -1e9
+	var pref := SPAWN.normalized()
+	for k in 240:
+		var a := k * TAU / 240.0
+		var d := Vector2(cos(a), sin(a))
+		var r := 250.0
+		while r > 30.0 and height_at(d.x * r, d.y * r) < 3.55:
+			r -= 0.5
+		var p := d * r
+		var h := height_at(p.x, p.y)
+		if h < 3.45 or h > 4.3:
+			continue
+		var flat := 1.0
+		for o in [Vector2.ZERO, Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(0, 2.5), Vector2(0, -2.5)]:
+			flat = minf(flat, normal_at(p.x + o.x, p.y + o.y).y)
+		if flat < 0.96:
+			continue
+		# sand then water in front
+		if height_at(p.x + d.x * 40.0, p.y + d.y * 40.0) > -0.5 or height_at(p.x + d.x * 9.0, p.y + d.y * 9.0) > 3.4:
+			continue
+		var score := flat * 6.0 + d.dot(pref) * 2.5 - forest_at(p.x, p.y) * 2.0 - absf(h - 3.7)
+		if score > best:
+			best = score
+			wake_spot = p
+			wake_sea_dir = d
+	if best < -1e8:
+		wake_spot = SPAWN
+		wake_sea_dir = SPAWN.normalized()
+
+
+func _clear_forest_around(c: Vector2, r0: float, fade: float) -> void:
+	var r1 := r0 + fade
+	for j in range(int(c.y - r1) + HALF, int(c.y + r1) + HALF + 1):
+		for i in range(int(c.x - r1) + HALF, int(c.x + r1) + HALF + 1):
+			if i < 0 or j < 0 or i >= N or j >= N:
+				continue
+			var d := Vector2(i - HALF, j - HALF).distance_to(c)
+			if d < r1:
+				forest[j * N + i] *= smoothstep(r0, r1, d)
+
+
+## Distance (metres, xz) from the wake-up spot.
+func wake_dist(x: float, z: float) -> float:
+	return Vector2(x, z).distance_to(wake_spot)
 
 
 func _raw_height(x: float, z: float) -> float:

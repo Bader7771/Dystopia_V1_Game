@@ -10,6 +10,9 @@ const GRASS_CELL := 0.62
 var map: IslandMap
 var rng := RandomNumberGenerator.new()
 var tree_positions: Array[Vector3] = []   # used by props to avoid overlap
+## One record per tree, used by the ResourceManager to chop individual trees:
+## {pos, xf, mesh, is_pine, mmi (MultiMeshInstance3D), index (instance in mmi), shape (CollisionShape3D)}
+var tree_records: Array = []
 
 var _fir_meshes: Array[Mesh] = []
 var _pine_meshes: Array[Mesh] = []
@@ -133,6 +136,8 @@ func _scatter_trees() -> void:
 			var p := f * 0.9 + 0.025
 			if Vector2(x, z).distance_to(IslandMap.SPAWN) < IslandMap.SPAWN_CLEARING_RADIUS + 4.0:
 				p = 0.0
+			if map.wake_dist(x, z) < IslandMap.WAKE_CLEAR_RADIUS:
+				p = 0.0
 			if rng.randf() > p:
 				continue
 			var n := map.normal_at(x, z)
@@ -146,15 +151,22 @@ func _scatter_trees() -> void:
 			var pos := Vector3(x, h - 0.25, z)
 			var key := "%s%d_%d_%d" % ["p" if is_pine else "f", vi, int(floor(x / TREE_CHUNK)), int(floor(z / TREE_CHUNK))]
 			if not buckets.has(key):
-				buckets[key] = {"mesh": meshes[vi], "xf": []}
-			buckets[key].xf.append(Transform3D(basis, pos))
+				buckets[key] = {"mesh": meshes[vi], "xf": [], "records": []}
+			var xf := Transform3D(basis, pos)
+			buckets[key].xf.append(xf)
 			tree_positions.append(pos)
 			var cs := CollisionShape3D.new()
 			cs.shape = trunk_shape
 			cs.position = pos + Vector3(0, 4.0, 0)
 			collider.add_child(cs)
+			var rec := {"pos": pos, "xf": xf, "mesh": meshes[vi], "is_pine": is_pine, "scale": s,
+				"index": buckets[key].xf.size() - 1, "shape": cs, "mmi": null}
+			buckets[key].records.append(rec)
+			tree_records.append(rec)
 	for key in buckets:
-		_make_multimesh("Trees_" + key, buckets[key].mesh, buckets[key].xf, 0.0, 460.0, true)
+		var mmi := _make_multimesh("Trees_" + key, buckets[key].mesh, buckets[key].xf, 0.0, 460.0, true)
+		for rec in buckets[key].records:
+			rec.mmi = mmi
 
 
 func _make_multimesh(nm: String, mesh: Mesh, xfs: Array, vis_begin: float, vis_end: float, shadows: bool, custom: Array = []) -> MultiMeshInstance3D:
@@ -228,6 +240,9 @@ func _scatter_grass() -> void:
 					var v := map.variation_at(x, z)
 					var p := (1.0 - f) * 0.85 + f * 0.1
 					p *= smoothstep(2.4, 3.6, h) * (1.0 - smoothstep(34.0, 42.0, h))
+					var wd := map.wake_dist(x, z)
+					if wd < 3.2:
+						p *= lerpf(0.06, 1.0, smoothstep(1.6, 3.2, wd))  # flattened where the survivor sleeps
 					p *= 0.55 + v * 0.6
 					if rng.randf() > p:
 						continue
@@ -257,7 +272,7 @@ func _scatter_ferns() -> void:
 			var x := -IslandMap.HALF + (gx + rng.randf()) * cell
 			var z := -IslandMap.HALF + (gz + rng.randf()) * cell
 			var f := map.forest_at(x, z)
-			if f < 0.25 or rng.randf() > f * 0.42:
+			if f < 0.25 or rng.randf() > f * 0.42 or map.wake_dist(x, z) < 6.0:
 				continue
 			var h := map.height_at(x, z)
 			if h < 3.0 or map.normal_at(x, z).y < 0.8:
@@ -315,7 +330,7 @@ func _scatter_saplings() -> void:
 			var h := map.height_at(x, z)
 			if h < 3.2 or map.normal_at(x, z).y < 0.85:
 				continue
-			if Vector2(x, z).distance_to(IslandMap.SPAWN) < IslandMap.SPAWN_CLEARING_RADIUS:
+			if Vector2(x, z).distance_to(IslandMap.SPAWN) < IslandMap.SPAWN_CLEARING_RADIUS or map.wake_dist(x, z) < 8.0:
 				continue
 			var vi := rng.randi_range(0, 1)
 			var s := rng.randf_range(0.5, 1.3)

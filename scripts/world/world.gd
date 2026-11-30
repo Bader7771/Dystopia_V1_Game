@@ -1,6 +1,8 @@
 class_name World
 extends Node3D
-## Builds the island: terrain, sea, vegetation and props.
+## Builds the island: terrain, sea, vegetation, props, gatherable resources, loot crates and stone scatter.
+## The terrain, forest and big props are fixed; stone deposits, crates and small stones use the per-session
+## seed (Game.session_seed) and stay where they are for the whole session.
 
 signal built
 
@@ -8,6 +10,9 @@ var map: IslandMap
 var terrain: Terrain
 var vegetation: Vegetation
 var props: Props
+var resources: ResourceManager
+var loot: LootManager
+var stones: RockScatter
 
 
 func build() -> void:
@@ -31,11 +36,48 @@ func build() -> void:
 	props.name = "Props"
 	add_child(props)
 	props.build(map, vegetation.tree_positions)
+
+	# shared occupancy so nothing spawns inside anything else
+	var tree_grid := SpatialGrid.new(6.0)
+	for p in vegetation.tree_positions:
+		tree_grid.add(p, 0.4)
+	var grid := SpatialGrid.new(6.0)
+	var anchors: Array = []   # big rocks and cliffs: rubble and hill crates gather around them
+	for e in props.placed:
+		grid.add(e[0], e[1])
+		if e[1] > 1.2:
+			anchors.append(e)
+	grid.add(Vector3(map.wake_spot.x, 0, map.wake_spot.y), 2.5)
+
+	var s := Game.session_seed
+	resources = ResourceManager.new()
+	resources.name = "Resources"
+	add_child(resources)
+	resources.build(map, vegetation, props, grid, s)
+	loot = LootManager.new()
+	loot.name = "Loot"
+	add_child(loot)
+	loot.build(map, grid, tree_grid, anchors, s + 1)
+	stones = RockScatter.new()
+	stones.name = "Stones"
+	add_child(stones)
+	stones.build(map, grid, tree_grid, anchors, s + 2)
 	print("[World] built in %d ms" % (Time.get_ticks_msec() - t0))
 	built.emit()
 
 
+## Standing spot after waking up: on the grass above the beach, facing the sea.
 func spawn_transform() -> Transform3D:
+	var p := map.wake_spot
+	var h := map.height_at(p.x, p.y)
+	var pos := Vector3(p.x, h + 0.05, p.y)
+	var d := map.wake_sea_dir
+	var yaw := atan2(-d.x, -d.y)
+	return Transform3D(Basis(Vector3.UP, yaw), pos)
+
+
+## The old spawn by the campfire (used by tests).
+func camp_transform() -> Transform3D:
 	var p := IslandMap.SPAWN + Vector2(-2.0, 3.0)
 	var h := map.height_at(p.x, p.y)
 	var look := Vector3(IslandMap.SPAWN.x + 4.0, h, IslandMap.SPAWN.y - 3.0)

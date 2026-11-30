@@ -18,13 +18,17 @@ All assets are original or legally reusable (CC0 / OFL). No assets from other ga
 | Shift | Sprint |
 | Space | Jump |
 | Ctrl / C | Crouch |
+| Space (on the beach at start) | Wake up |
+| E | Collect pickups, open loot crates |
 | Tab / I | Open / close inventory |
 | 1-6, mouse wheel | Select hotbar slot (tools appear in your hand) |
-| Left mouse | Swing held tool |
+| Left mouse (hold) | Swing held tool: hatchet chops trees, pickaxe mines stone deposits |
 | Esc | Pause / close inventory |
 | F12 | Screenshot (saved to the Godot user folder) |
 
-In the inventory, drag items between slots (backpack and belt) and right-click a stack to split it.
+In the inventory, drag items between slots (backpack, belt, clothing slots and an open crate), right-click a stack
+to split it, and double-click to wear clothing, eat or use an item, or move items between crate and backpack.
+Command-line options: `-- --seed=N` (fixed world layout), `-- --skip-intro` (start awake).
 
 ## What's in the MVP
 
@@ -50,6 +54,29 @@ In the inventory, drag items between slots (backpack and belt) and right-click a
 - **HUD**: health / hunger / thirst bars (hunger and thirst drain slowly), hotbar, crosshair, item-name toast,
   pause overlay.
 
+## First survival experience
+
+- **Wake-up**: a new game opens on a cinematic shot of the survivor asleep in underwear on the grass by the
+  beach, with a "PRESS SPACE TO WAKE UP" prompt. Space plays a 5 s procedural stand-up (stir, elbows, sit, crouch,
+  stand) while the camera glides into the eyes, then first-person play starts. Only on a new game.
+- **Trees**: every conifer is a resource (name + health on the crosshair). The hatchet is required; hits within
+  2.7 m do 19-26 damage with sound, wood chips and a wobble; the tree falls over with a crash, needles and dust,
+  leaves a stump, and drops 3 log bundles.
+- **Stone**: about 70 pale granite deposits (distinct from the dark mossy decorative rocks), mined with the pickaxe;
+  they shake, chip and crumble into stone pickups. Decorative stones: ~260 medium rocks with collision, ~1100 small
+  rocks and ~5000 pebbles in biome clusters and rubble around cliffs, seated on the slope, kept clear of trees,
+  props, crates and each other. Layout is fixed per session seed.
+- **Pickups**: 3D log bundles and stone chunks with physics; "E Collect Wood ×14"; stacks merge; with a full
+  inventory the remainder stays on the ground; "+14 Wood" notifications.
+- **Loot**: wooden supply crates at two camps, on beaches, in the forest and on hills. E opens the lid and a loot
+  panel next to the inventory (Take All, drag, double-click). Contents are curated per location; the crates nearest
+  the start hold the four clothing pieces.
+- **Clothing**: Worn T-Shirt, Field Jacket, Denim Jeans, Leather Boots in four working equipment slots. Wearing
+  them changes the world body, the shadow, the inventory preview and the first-person arms (jacket sleeves). The
+  underwear stays visible wherever nothing covers it.
+- **Audio**: synthesized hit, fall, break, pickup, cloth, crate and breathing sounds, plus surf and wind ambience
+  that follow distance to the coast.
+
 ## Project layout
 
 ```
@@ -59,6 +86,10 @@ scripts/world/     island_map.gd (heights / masks), terrain.gd (mesh + collider)
 scripts/environment/ sky_environment.gd, water.gd, vegetation.gd, props.gd, campfire_fx.gd
 scripts/player/    player_controller.gd, player_camera.gd, player_stats.gd, player_body.gd,
                    character_animator.gd, player_interaction.gd
+scripts/player/    ... equipment_manager.gd, outfit.gd, wake_up_sequence.gd
+scripts/gathering/ resource_node.gd, tree_resource_node.gd, rock_resource_node.gd, resource_manager.gd,
+                   resource_pickup.gd, falling_tree.gd, impact_fx.gd
+scripts/loot/      loot_container.gd, loot_manager.gd
 scripts/inventory/ item_data.gd, item_database.gd, inventory.gd
 scripts/ui/        ui_style.gd, slot_ui.gd, hud.gd, inventory_ui.gd, game_ui.gd
 shaders/           terrain, water, foliage, grass, fp_body (viewmodel clipping), ui_blur
@@ -72,7 +103,9 @@ screenshots/       output of the automated playtest
 ## Automated playtest
 
 ```
-godot --path . -- --autotest          # full: 26 checks + screenshots -> screenshots/results.txt
+godot --path . -- --autotest          # full: 76 checks + screenshots -> screenshots/results.txt
+godot --path . -- --autotest=intro    # wake-up sequence only
+godot --path . -- --autotest=gather --skip-intro   # chop, mine, collect, loot, clothing, full inventory
 godot --path . -- --autotest=shots    # visual pass only
 godot --path . -- --autotest=perf     # per-feature FPS / GPU cost table
 ```
@@ -89,7 +122,9 @@ python3 tools/fetch_polyhaven.py source_assets/textures tex 2k <asset...>     # 
 blender -b -P tools/blender/render_cards.py -- source_assets/models assets/textures/foliage
 blender -b -P tools/blender/make_trees.py -- .
 blender -b -P tools/blender/make_items.py -- .
-blender -b -P tools/blender/make_character.py -- assets/models/character/survivor.glb   # needs the MPFB extension
+blender -b -P tools/blender/make_character.py -- assets/models/character/survivor.glb source_assets   # needs MPFB
+blender -b -P tools/blender/make_survival_assets.py -- . assets/models/character/survivor.glb   # crate, log/stone pickups, pebbles, icons
+python3 tools/make_sounds.py assets/audio                                 # synthesized sound effects
 godot --headless --path . --import && python3 tools/patch_imports.py . && godot --headless --path . --import
 ```
 
@@ -106,11 +141,14 @@ Measured on an Apple M1 at 1600x900: about 48-50 FPS at spawn (vsync 60), world 
   leafy_grass, sparse_grass, forrest_ground_01, forest_ground_04, lichen_rock, coast_sand_01, knotted_pine_bark,
   bark_brown_02, hessian_230, rough_linen, rusty_metal, kloofendal_48d_partly_cloudy_puresky,
   rock_moss_set_01/02, boulder_01, namaqualand_boulder_02/05, mountainside, fern_02, tree_stump_01/02,
-  dead_tree_trunk, dry_branches_medium_01, stone_fire_pit, fir_sapling, pine_sapling_small, grass_medium_01, stone_01.
+  dead_tree_trunk, dry_branches_medium_01, stone_fire_pit, fir_sapling, pine_sapling_small, grass_medium_01, stone_01,
+  weathered_planks, green_rough_planks, rusty_metal_02.
+- Clothing: MakeHuman system assets (CC0): male_casualsuit05/06, shoes03.
+- Sounds: synthesized for this project by tools/make_sounds.py (no recordings used).
 - Human character: **MakeHuman** system assets (CC0) via **MPFB 2** for Blender.
 - Fonts: **Oswald** and **Roboto Condensed** (SIL Open Font License, see assets/fonts/).
 - Engine: Godot 4.7 (MIT). Trees, items, icons, shaders and code were made for this project.
 
 ## Not in this MVP (by design)
 
-Multiplayer, crafting, building, gathering and resource nodes, animals, day/night, audio, saving.
+Multiplayer, crafting, building, animals, day/night, saving, clothing warmth effects, respawn/death.

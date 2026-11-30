@@ -20,6 +20,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 InputSetup="*res://scripts/core/input_setup.gd"
 Items="*res://scripts/inventory/item_database.gd"
 Game="*res://scripts/core/game_manager.gd"
+Sfx="*res://scripts/core/sound_manager.gd"
 AutoTest="*res://scripts/core/autotest.gd"
 
 [display]
