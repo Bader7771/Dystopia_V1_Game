@@ -22,6 +22,10 @@ func _enter_tree() -> void:
 	_add(&"stone_pickaxe", "Stone Pickaxe", "A crude pick for breaking stone deposits into usable stone.", 1, C.TOOL)
 	_add(&"torch", "Torch", "A cloth-wrapped stick. Lights the way at night.", 1, C.LIGHT)
 
+	_clothing(&"cloth_facewrap", "Cloth Face Wrap", "A folded canvas scarf that covers the nose and mouth.", S.HEAD, "Outfit_facewrap", 2, 0.02)
+	_clothing(&"canvas_shirt", "Ivory Canvas Shirt", "An undyed, short-sleeved work shirt with a little padding.", S.TORSO, "Outfit_canvas_shirt", 3, 0.01)
+	_clothing(&"canvas_pants", "Ivory Canvas Pants", "Loose off-white work trousers with reinforced cuffs.", S.LEGS, "Outfit_canvas_pants", 4, 0.02)
+	_clothing(&"canvas_boots", "Canvas Work Boots", "Light canvas boots with stitched soles.", S.FEET, "Outfit_canvas_boots", 3, 0.02)
 	_clothing(&"shirt", "Worn T-Shirt", "A faded cotton T-shirt. Better than nothing against the wind.", S.TORSO, "Outfit_shirt", 3)
 	_clothing(&"jacket", "Field Jacket", "A heavy canvas jacket with deep pockets and a flannel lining.", S.TORSO, "Outfit_jacket", 8, 0.04)
 	_clothing(&"pants", "Denim Jeans", "Tough denim trousers. Protects your legs from thorns and cold.", S.LEGS, "Outfit_pants", 5, 0.03)
@@ -72,14 +76,14 @@ func _enter_tree() -> void:
 	w.recoil_climb = 0.012; w.recoil_yaw = 0.005; w.max_range = 280.0
 	w.noise_radius = 105.0; w.fire_sound = "m4_fire"
 	m4.weapon = w
-	var shotgun := _add(&"shotgun", "Pump Shotgun", "A pump-action 12 gauge with a worn walnut stock. 6 shells, 9 pellets per shot.\nDevastating up close, useless at range.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
+	var shotgun := _add(&"shotgun", "Double-Barrel Shotgun", "A worn break-action shotgun with side-by-side barrels and a walnut stock. Two shells, nine pellets per shot.\nDevastating up close, useless at range.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
 	w = WeaponData.new()
 	w.kind = WeaponData.Kind.FIREARM
-	w.damage = 13.0; w.pellets = 9; w.fire_interval = 0.85; w.automatic = false
-	w.ammo_item = &"shotgun_shells"; w.mag_size = 6
+	w.damage = 13.0; w.pellets = 9; w.fire_interval = 0.34; w.automatic = false
+	w.ammo_item = &"shotgun_shells"; w.mag_size = 2
 	w.spread = 0.07; w.ads_spread = 0.055; w.move_spread = 0.03
 	w.recoil_climb = 0.045; w.recoil_yaw = 0.01; w.max_range = 45.0
-	w.noise_radius = 95.0; w.fire_sound = "shotgun_fire"; w.cycle_sound = "shotgun_pump"
+	w.noise_radius = 95.0; w.fire_sound = "shotgun_fire"
 	shotgun.weapon = w
 	var revolver := _add(&"revolver", "Revolver", "A six-shot service revolver, blued steel gone grey with age. Fires 9mm Ammo.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
 	w = WeaponData.new()
@@ -91,7 +95,7 @@ func _enter_tree() -> void:
 	w.noise_radius = 80.0; w.fire_sound = "revolver_fire"
 	revolver.weapon = w
 	_add(&"pistol_ammo", "9mm Ammo", "Pistol cartridges. Used by the Revolver.", 100, C.AMMO)
-	_add(&"shotgun_shells", "Shotgun Shells", "12 gauge buckshot shells. Used by the Pump Shotgun.", 64, C.AMMO)
+	_add(&"shotgun_shells", "Shotgun Shells", "12 gauge buckshot shells. Used by the Double-Barrel Shotgun.", 64, C.AMMO)
 	_add(&"weapon_parts", "Weapon Parts", "Springs, pins and a bolt carrier salvaged from a military armoury.\nValuable for repairing and building firearms.", 20, C.RESOURCE)
 
 	_clothing(&"military_helmet", "Military Helmet", "A steel combat helmet with a cracked olive shell. Strong protection for the head.", S.HEAD, "Outfit_helmet", 2, 0.16)

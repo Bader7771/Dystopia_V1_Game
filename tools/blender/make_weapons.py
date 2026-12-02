@@ -1,4 +1,4 @@
-"""Model the weapons (AK-47-style rifle, survival bow, arrow, spear) plus ammunition and animal products, and render
+"""Model the survival weapons (bow, arrow, spear) plus ammunition and animal products, and render
 their inventory icons.        blender -b -P make_weapons.py -- <project root>
 
 All geometry is original and built from code. Textures: generated here with numpy (wood grain, meat, fur, brass)
@@ -666,7 +666,7 @@ if PREVIEW:
     sys.exit(0)
 
 # models (one GLB each)
-M = fresh(); build_rifle(M); export_scene(os.path.join(OUT_M, "ak47.glb"))
+# The shipped AK and its icon are prepared by fit_legacy_ak.py.
 M = fresh(); build_bow(M); export_scene(os.path.join(OUT_M, "bow.glb"))
 M = fresh(); build_arrow(M); export_scene(os.path.join(OUT_M, "arrow.glb"))
 M = fresh(); build_spear(M); export_scene(os.path.join(OUT_M, "spear.glb"))
@@ -689,7 +689,6 @@ def icon(name, builder, rot=(0, 0, 0), elev=18, azim=-90, lens=60, pad=0.82, ext
 
 
 # icons: long items diagonal, seen from the right side
-icon("ak47", build_rifle, rot=(0, 0, math.radians(-90)), elev=8, azim=-90, pad=0.95)
 icon("bow", build_bow, rot=(math.radians(-40), 0, math.radians(-90)), elev=10, azim=-90, pad=0.8)
 icon("arrow", build_arrow, rot=(math.radians(40), 0, math.radians(-90)), elev=10, azim=-90, pad=0.78)
 icon("spear", build_spear, rot=(math.radians(40), 0, math.radians(-90)), elev=10, azim=-90, pad=0.78)

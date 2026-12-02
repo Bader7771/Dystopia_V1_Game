@@ -26,6 +26,8 @@ func world_position() -> Vector3:
 
 func _set_instance(xf: Transform3D) -> void:
 	(rec.mmi as MultiMeshInstance3D).multimesh.set_instance_transform(rec.index, xf)
+	if rec.has("lod"):
+		(rec.lod as MultiMeshInstance3D).multimesh.set_instance_transform(rec.index, xf.scaled_local(rec.lod_scale))
 
 
 ## Lean the tree a few degrees away from `dir` around its base and spring back.

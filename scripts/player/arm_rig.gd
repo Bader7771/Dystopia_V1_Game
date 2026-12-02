@@ -17,6 +17,7 @@ extends RefCounted
 ## All maths happens in skeleton space with absolute (global) bone bases; local poses are written at the end.
 
 const FINGERS := ["thumb", "index", "middle", "ring", "pinky"]
+const RELAXED_CURL := [0.25, 0.30, 0.30, 0.30, 0.35]
 ## joint curl at full grip (radians) for segments 01, 02, 03
 const CURL := {"thumb": [0.35, 0.55, 0.65], "index": [1.2, 1.5, 0.9], "middle": [1.25, 1.55, 0.9],
 	"ring": [1.25, 1.55, 0.9], "pinky": [1.3, 1.5, 0.85]}
@@ -36,7 +37,6 @@ class ArmSide:
 	var f_rest := Vector3.ZERO
 	var n_rest := Vector3.ZERO  # rest elbow hinge normal
 	var palm_local := Transform3D.IDENTITY   # palm frame in hand-bone space
-	var clav_rest_dir := Vector3.ZERO
 	var clav_len := 0.0
 	# results of the last solve (skeleton space)
 	var hand_xf := Transform3D.IDENTITY
@@ -68,7 +68,6 @@ func setup(p_skel: Skeleton3D) -> void:
 		sd.u_rest = (E - S).normalized()
 		sd.f_rest = (W - E).normalized()
 		sd.n_rest = sd.u_rest.cross(sd.f_rest).normalized()
-		sd.clav_rest_dir = (S - _pos(sd.clav)).normalized()
 		sd.clav_len = S.distance_to(_pos(sd.clav))
 		# palm frame from the rest skeleton
 		var idx1 := _pos(sd.fingers["index"][0])
@@ -116,16 +115,21 @@ func rest_arm(s: String, hang := 0.0) -> void:
 		var g_up: Basis = (_grest[sd.upper] as Transform3D).basis
 		var r := Basis(Vector3.RIGHT, hang)
 		skel.set_bone_pose_rotation(sd.upper, (g_clav.inverse() * r * g_up).get_rotation_quaternion())
-	curl(s, [0.25, 0.3, 0.3, 0.3, 0.35])
+	curl(s, RELAXED_CURL)
 
 
 ## Place hand `s` so its palm frame matches `palm` (skeleton space). `pole` is the preferred elbow direction.
 ## Returns the resulting hand bone transform (skeleton space).
-func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5) -> Transform3D:
+func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, posed_torso := false) -> Transform3D:
 	var sd: ArmSide = sides[s]
 	var hand_target: Transform3D = palm * sd.palm_local.affine_inverse()
 	var g_clav0: Transform3D = _grest[sd.clav]
-	var S0 := _pos(sd.upper)
+	var parent_basis := _parent_basis(sd.clav)
+	if posed_torso:
+		var parent := skel.get_bone_global_pose(skel.get_bone_parent(sd.clav))
+		parent_basis = parent.basis
+		g_clav0 = parent * skel.get_bone_rest(sd.clav)
+	var S0 := g_clav0 * skel.get_bone_rest(sd.upper).origin
 	var W := hand_target.origin
 	var reach := sd.len_a + sd.len_b
 	# 1. clavicle protraction: roll the shoulder toward a far target (up to ~7 cm)
@@ -135,7 +139,7 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5) 
 	if excess > 0.0:
 		var shift := minf(excess, 0.075)
 		var want := (S0 + (W - S0).normalized() * shift - g_clav0.origin).normalized()
-		var q := Quaternion(sd.clav_rest_dir, want)
+		var q := Quaternion((S0 - g_clav0.origin).normalized(), want)
 		clav_basis = Basis(q) * g_clav0.basis
 		S = g_clav0.origin + want * sd.clav_len
 	# 2. two-bone IK
@@ -146,8 +150,9 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5) 
 	var cos_s := clampf((sd.len_a * sd.len_a + d * d - sd.len_b * sd.len_b) / (2.0 * sd.len_a * d), -1.0, 1.0)
 	var ang := acos(cos_s)
 	var pole_n := (pole - dir * pole.dot(dir))
-	if pole_n.length() < 1e-4:
-		pole_n = Vector3.DOWN
+	if pole_n.length_squared() < 1e-8:
+		var fallback := Vector3.BACK if absf(dir.z) < 0.9 else Vector3.UP
+		pole_n = fallback - dir * fallback.dot(dir)
 	pole_n = pole_n.normalized()
 	var u := (dir * cos(ang) + pole_n * sin(ang)).normalized()
 	var elbow := S + u * sd.len_a
@@ -168,7 +173,7 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5) 
 	var g_up := D_u * (_grest[sd.upper] as Transform3D).basis
 	var g_lo := D_f * (_grest[sd.lower] as Transform3D).basis
 	var g_ha := D_h * g_hand_rest
-	_set_rot(sd.clav, _parent_basis(sd.clav), clav_basis)
+	_set_rot(sd.clav, parent_basis, clav_basis)
 	_set_rot(sd.upper, clav_basis, g_up)
 	_set_rot(sd.lower, g_up, g_lo)
 	_set_rot(sd.hand, g_lo, g_ha)

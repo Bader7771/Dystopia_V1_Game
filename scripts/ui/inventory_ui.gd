@@ -163,6 +163,7 @@ func _make_slot(inv: Inventory, i: int, px := SLOT) -> SlotUI:
 	s.activated.connect(_on_activated)
 	s.clicked.connect(_select)
 	if inv == inventory:
+		s.remote_take = _take_loot
 		_slots.append(s)
 	return s
 
@@ -454,9 +455,9 @@ func _refresh_selected() -> void:
 	elif d.category == ItemData.Category.CONSUMABLE:
 		_btn_use.text = "EAT" if d.restore.has("food") else "USE"
 	else:
-		_btn_use.text = "STORE" if _loot_inv else "USE"
-	_btn_use.disabled = not (in_loot or d.category == ItemData.Category.CLOTHING or d.category == ItemData.Category.CONSUMABLE or _loot_inv)
-	_btn_split.disabled = s.qty < 2
+		_btn_use.text = "STORE" if _can_store_loot() else "USE"
+	_btn_use.disabled = not (in_loot or d.category == ItemData.Category.CLOTHING or d.category == ItemData.Category.CONSUMABLE or _can_store_loot())
+	_btn_split.disabled = s.qty < 2 or _selected.read_only
 	_btn_drop.disabled = in_loot
 
 
@@ -517,7 +518,7 @@ func _on_activated(slot: SlotUI) -> void:
 		inv.toggle_equip(i)
 	elif d.category == ItemData.Category.CONSUMABLE:
 		interaction.consume(i)
-	elif _loot_inv and not inv.is_equip_slot(i):
+	elif _can_store_loot() and not inv.is_equip_slot(i):
 		if _loot_inv.quick_add_from(inv, i):
 			Sfx.play("cloth", -8.0)
 	_refresh_selected()
@@ -532,9 +533,24 @@ func drop_slot(inv: Inventory, i: int) -> bool:
 	return ok
 
 
+func _remote_crate() -> MilitaryCrate:
+	var crate := Game.container as MilitaryCrate
+	return crate if crate and not multiplayer.is_server() else null
+
+
+func _can_store_loot() -> bool:
+	return _loot_inv != null and _remote_crate() == null
+
+
 ## Move everything from the open crate into the player's inventory.
 func take_all() -> void:
 	if _loot_inv == null:
+		return
+	var crate := _remote_crate()
+	if crate:
+		var indices: Array[int] = []
+		indices.assign(range(_loot_inv.size()))
+		crate.take_remote(indices)
 		return
 	var any := false
 	for i in _loot_inv.size():
@@ -544,6 +560,9 @@ func take_all() -> void:
 
 
 func _take_loot(i: int) -> bool:
+	var crate := _remote_crate()
+	if crate:
+		return crate.take_remote([i])
 	var s = _loot_inv.get_slot(i)
 	if s == null:
 		return false
@@ -684,6 +703,7 @@ func _set_container(c: Node) -> void:
 	_loot_title.text = String(c.display_name).to_upper()
 	for i in _loot_inv.size():
 		var s := _make_slot(_loot_inv, i)
+		s.read_only = _remote_crate() != null
 		_loot_grid.add_child(s)
 		_loot_slots.append(s)
 

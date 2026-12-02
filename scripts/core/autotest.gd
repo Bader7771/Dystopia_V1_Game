@@ -15,6 +15,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--autotest"):
 			mode = a.get_slice("=", 1) if a.contains("=") else "full"
+		elif a.begins_with("--capture-dir="):
+			out_dir = a.trim_prefix("--capture-dir=").trim_suffix("/") + "/"
 	if mode == "":
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -32,6 +34,8 @@ func _frames(n: int) -> void:
 
 
 func _shot(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var p := ProjectSettings.globalize_path(out_dir + name + ".png")
@@ -82,6 +86,30 @@ func _run() -> void:
 		await _frames(1)
 	var p: PlayerController = Game.player
 	var cam: PlayerCamera = p.head
+	if mode == "basic-outfit":
+		await _basic_outfit_test(p)
+		_finish()
+		return
+	if mode == "ak-model":
+		await _ak_model_test(p)
+		_finish()
+		return
+	if mode == "double-barrel":
+		await _double_barrel_test(p)
+		_finish()
+		return
+	if mode == "monument-perf":
+		await _monument_benchmark(p)
+		_finish()
+		return
+	if mode == "character-pass":
+		await _character_pass(p)
+		_finish()
+		return
+	if mode == "m4-cache":
+		await _m4_cache_pass(p)
+		_finish()
+		return
 	if mode == "pose":
 		await _pose_shots(p)
 		_finish()
@@ -851,7 +879,7 @@ func _survival_test(p: PlayerController) -> void:
 
 
 ## Temporary third-person camera on the player, body rendered visibly.
-func _third_person_shot(p: PlayerController, name: String) -> void:
+func _third_person_shot(p: PlayerController, name: String, settle := 0.8) -> void:
 	var body := p.get_node("Body") as PlayerBody
 	var c := Camera3D.new()
 	get_tree().current_scene.add_child(c)
@@ -863,7 +891,7 @@ func _third_person_shot(p: PlayerController, name: String) -> void:
 	Outfit.set_shadow(body.shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 	var vm := p.head.camera.get_node("ViewModel") as Node3D
 	vm.visible = false
-	await _wait(0.8)
+	await _wait(settle)
 	await _shot(name)
 	Outfit.set_shadow(body.shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	vm.visible = true
@@ -945,7 +973,7 @@ func _viewmodel_shots(p: PlayerController) -> void:
 			await _wait(0.5)
 			await _shot("vm/%s_ads" % id)
 			vm.aim_want = false
-		if id == &"m4":        # the held mesh doubles as the dropped pickup (no third-person held weapons yet)
+		if id == &"m4":        # the held mesh doubles as the dropped pickup for third person
 			var pk := ResourcePickup.create(&"m4", 1, {"ammo": 0})
 			get_tree().current_scene.add_child(pk)
 			pk.global_position = p.global_position - p.global_basis.z * 1.3 + Vector3(0, 0.4, 0)
@@ -1825,23 +1853,9 @@ func _soldier_test(p: PlayerController) -> void:
 		if (a as Node3D).global_position.distance_to(Vector3(M.x, 0, M.y)) < 140.0:
 			a.queue_free()
 	_check(sols.size() == 5 and sols.all(func(s): return s is Soldier), "5 soldiers spawned at the monument")
-	# --- loot tables: M4 exclusive to the special cache, soldiers drop modest supplies only
+	_check_m4_loot()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var m4_elsewhere := 0
-	for kind in [MilitaryLoot.Kind.WEAPON, MilitaryLoot.Kind.ARMOR, MilitaryLoot.Kind.MEDICAL, MilitaryLoot.Kind.SOLDIER]:
-		for i in 3000:
-			for e in MilitaryLoot.roll(kind, i % 2 == 0, rng):
-				if e[0] == &"m4":
-					m4_elsewhere += 1
-	_check(m4_elsewhere == 0, "no M4 from ordinary crates or soldiers (12000 rolls)")
-	var m4 := 0
-	for i in 4000:
-		for e in MilitaryLoot.roll(MilitaryLoot.Kind.SPECIAL, false, rng):
-			if e[0] == &"m4":
-				m4 += 1
-	results.append("INFO  special cache M4 rate %.1f%%" % (100.0 * m4 / 4000))
-	_check(m4 > 4000 * 0.22 and m4 < 4000 * 0.38, "special cache: M4 in about 30%% of fills (%.1f%%)" % (100.0 * m4 / 4000))
 	var bad := 0
 	for i in 2000:
 		for e in MilitaryLoot.roll(MilitaryLoot.Kind.SOLDIER, false, rng):
@@ -1987,7 +2001,7 @@ func _soldier_test(p: PlayerController) -> void:
 	await _frames(1)
 	p_cam_restore()
 	p.stats.health = 100.0
-	p.global_position = sc.global_position + Vector3(0, 0.1, -1.5)
+	p.global_position = sc.global_position + Vector3(-0.35, 0.10, 1.45)
 	p.velocity = Vector3.ZERO
 	await _wait(0.4)
 	_aim_at(p, sc.global_position + Vector3.UP * 0.25)
@@ -2052,3 +2066,531 @@ func _character_shots(p: PlayerController) -> void:
 		root.queue_free()
 		await _frames(2)
 	cam.queue_free()
+
+
+func _wait_for_pose(predicate: Callable) -> void:
+	var deadline := Time.get_ticks_msec() + 3000
+	while not predicate.call() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+
+
+## Run the changed movement and handling through live input and the normal game scene.
+func _character_pass(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	var body := p.get_node("Body") as PlayerBody
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var weapons := p.get_node("Weapons") as WeaponController
+	var vm := body.viewmodel
+	var sk := body.shadow_skel
+	var pelvis := sk.find_bone("pelvis")
+	var head := sk.find_bone("head")
+	p.global_transform = world.camp_transform()
+	await _wait(0.85)
+	_check(p.is_on_floor(), "player settles to a grounded idle")
+	var eye_y := p.head.position.y
+	var idle_hip := sk.get_bone_global_pose(pelvis).origin
+	var idle_head := sk.get_bone_global_pose(head).basis
+	p.head.look(0.0, -1.44)
+	await _wait(0.4)
+	var down_hip := sk.get_bone_global_pose(pelvis).origin
+	var head_turn := idle_head.get_rotation_quaternion().angle_to(sk.get_bone_global_pose(head).basis.get_rotation_quaternion())
+	_check(head_turn > 0.7 and head_turn < 1.5 and idle_hip.distance_to(down_hip) < 0.07
+		and is_equal_approx(p.head.position.y, eye_y), "downward gaze uses the neck and torso with steady hips and eye height")
+	await _third_person_shot(p, "01_ground_look")
+	await _shot("02_first_person_ground_look")
+	p.head.look(0.0, 2.35)
+	await _wait(0.38)
+	var up_head := sk.get_bone_global_pose(head).basis
+	_check(idle_head.get_rotation_quaternion().angle_to(up_head.get_rotation_quaternion()) > 0.5,
+		"the neck and head follow upward gaze")
+	p.head.look(0.0, -p.head.pitch)
+	await _wait(0.2)
+
+	Input.action_press("move_forward")
+	await _wait(0.68)
+	_check(p.get_real_velocity().length() > p.walk_speed * 0.7, "walk reaches its ground speed")
+	var walk_phase := body.animator.phase
+	await _wait(0.12)
+	_check(not is_equal_approx(walk_phase, body.animator.phase), "walk advances the foot cycle")
+	await _third_person_shot(p, "03_walk", 0.03)
+	Input.action_press("sprint")
+	await _wait(0.66)
+	_check(p.is_sprinting and p.get_real_velocity().length() > p.walk_speed + 1.0, "running transitions into a sprint")
+	await _third_person_shot(p, "03_sprint", 0.03)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	Input.action_press("move_right")
+	p.head.look(0.65, 0.0)
+	await _wait(0.45)
+	var right := p.get_real_velocity().dot(p.global_basis.x)
+	_check(right > p.walk_speed * 0.65 and absf(p.get_real_velocity().dot(p.global_basis.z)) < 0.6,
+		"turning into a strafe transfers movement to the new direction")
+	Input.action_release("move_right")
+	await _wait(0.37)
+	_check(p.get_real_velocity().length() < 0.15, "release settles back to idle")
+
+	await _tap(KEY_SPACE)
+	await _wait(0.10)
+	_check(not p.is_on_floor() and p.velocity.y > 0.0, "jump lifts off into the rise pose")
+	await _third_person_shot(p, "03_jump", 0.03)
+	await _wait(0.75)
+	_check(p.is_on_floor(), "jump returns to the grounded stance")
+	Input.action_press("crouch")
+	p.head.look(0.0, -0.75)
+	await _wait(0.45)
+	_check(p.is_crouching and p.head.position.y < eye_y - 0.40
+		and sk.get_bone_global_pose(pelvis).origin.y < idle_hip.y - 0.35, "crouching lowers the body and camera together")
+	await _third_person_shot(p, "03_crouch")
+	var ceiling := StaticBody3D.new()
+	var panel := CollisionShape3D.new()
+	var ceiling_shape := BoxShape3D.new()
+	ceiling_shape.size = Vector3(1.4, 0.2, 1.4)
+	panel.shape = ceiling_shape
+	ceiling.add_child(panel)
+	get_tree().current_scene.add_child(ceiling)
+	ceiling.global_position = p.global_position + Vector3.UP * 1.48
+	await _frames(4)
+	Input.action_release("crouch")
+	await _wait(0.32)
+	_check(p.is_crouching, "crouch remains under low clearance after releasing the key")
+	ceiling.queue_free()
+	await _wait(0.5)
+	_check(not p.is_crouching and absf(p.head.position.y - eye_y) < 0.02, "standing restores the capsule and camera")
+
+	# Check both tools on real resource colliders and inspect the two-handed pick at impact.
+	var tree: TreeResourceNode = world.resources.trees[0]
+	for candidate in world.resources.trees:
+		if candidate.world_position().distance_to(p.global_position) < tree.world_position().distance_to(p.global_position):
+			tree = candidate
+	var rock: RockResourceNode = world.resources.deposits[0]
+	for candidate in world.resources.deposits:
+		if candidate.world_position().distance_to(p.global_position) < rock.world_position().distance_to(p.global_position):
+			rock = candidate
+	var resources: Array[ResourceNode] = [tree, rock]
+	for i in resources.size():
+		var resource := resources[i]
+		await _stand_near(p, resource.world_position(), 1.65)
+		_aim_at(p, resource.world_position() + Vector3.UP * (1.0 if i == 0 else 0.28))
+		inter.select_slot(i)
+		await _wait(0.55)
+		var health := resource.health
+		Input.action_press("use")
+		await _wait(0.14)
+		Input.action_release("use")
+		_check(is_equal_approx(resource.health, health), "%s wind-up keeps resource health intact" % vm.item_id)
+		while vm.clip_name == "attack" and vm.attack_progress < 0.51:
+			await _frames(1)
+		await _shot("04_%s_contact" % vm.item_id)
+		await _wait(0.28)
+		_check(resource.health < health, "%s damages the aimed resource at contact" % vm.item_id)
+		if vm.item_id == &"stone_pickaxe":
+			await _shot("04_stone_pickaxe_idle")
+
+	p.global_transform = world.camp_transform()
+	p.velocity = Vector3.ZERO
+	p.head.look(0.0, -0.04 - p.head.pitch)
+	var counts := {"shell": 0, "cylinder_open": 0, "cylinder_close": 0}
+	vm.clip_event.connect(func(event: String): if counts.has(event): counts[event] += 1)
+	var slot := 3
+	for id: StringName in [&"ak47", &"m4", &"revolver", &"shotgun", &"bow", &"spear", &"torch"]:
+		inter.inventory.take_from(slot, 1)
+		if id == &"torch":
+			inter.select_slot(2)
+		else:
+			inter.inventory.slots[slot] = {"id": id, "qty": 1, "ammo": 2}
+			inter.select_slot(slot)
+			var weapon: WeaponData = Items.get_item(id).weapon
+			if weapon.ammo_item != &"":
+				inter.inventory.add_item(weapon.ammo_item, 40)
+		await _wait_for_pose(func(): return vm.is_ready())
+		_check(vm.is_ready() and vm.item_id == id, "%s raises and becomes usable" % id)
+		await _shot("05_%s_idle" % id)
+		var item_space := vm.skel.global_transform.affine_inverse() * vm.item_root.global_transform
+		for side in vm.profile.grips:
+			if side not in ["r", "l"]:
+				continue
+			var expected: Transform3D = item_space * vm.profile.grips[side]
+			_check(vm.rig.palm_xf(side).origin.distance_to(expected.origin) < 0.035, "%s %s palm reaches its grip" % [id, side])
+		if id in [&"ak47", &"m4", &"revolver", &"shotgun"]:
+			Input.action_press("aim")
+			await _wait_for_pose(func(): return vm.aim > 0.95)
+			_check(vm.aim > 0.9, "%s raises to its sights" % id)
+			await _shot("06_%s_ads" % id)
+			Input.action_press("use")
+			await _frames(2)
+			Input.action_release("use")
+			await _wait(0.11)
+			_check(weapons.loaded() == 1 and vm.body_weapon_motion() > 0.01, "%s fires with visible recoil" % id)
+			Input.action_release("aim")
+			await _wait(0.6)
+			_check(weapons.reload(), "%s starts its reload" % id)
+			await _wait(0.64)
+			await _shot("07_%s_reload" % id)
+			await _wait_for_pose(func(): return vm.clip_name == "")
+			_check(weapons.loaded() == Items.get_item(id).weapon.mag_size, "%s reload seats its ammunition" % id)
+		elif id == &"bow":
+			var arrows := inter.inventory.count(&"arrow")
+			Input.action_press("use")
+			await _wait_for_pose(func(): return vm.draw > 0.90)
+			_check(vm.draw > 0.84 and vm.arrow_nocked, "bowstring and nocked arrow move through full draw")
+			await _shot("06_bow_drawn")
+			Input.action_release("use")
+			await _wait(0.26)
+			_check(inter.inventory.count(&"arrow") == arrows - 1, "bow releases the nocked arrow")
+	_check(counts.shell == 1 and counts.cylinder_open == 1 and counts.cylinder_close == 1,
+		"shotgun tops up one shell and revolver performs both cylinder events")
+
+
+func _check_m4_loot() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var ordinary_m4 := 0
+	for kind in [MilitaryLoot.Kind.WEAPON, MilitaryLoot.Kind.ARMOR, MilitaryLoot.Kind.MEDICAL, MilitaryLoot.Kind.SOLDIER]:
+		for i in 3000:
+			for entry in MilitaryLoot.roll(kind, i % 2 == 0, rng):
+				if entry[0] == &"m4":
+					ordinary_m4 += 1
+	_check(ordinary_m4 == 0, "no M4 from ordinary crates or soldiers in 12,000 rolls")
+	var special_m4 := 0
+	for i in 4000:
+		for entry in MilitaryLoot.roll(MilitaryLoot.Kind.SPECIAL, false, rng):
+			if entry[0] == &"m4":
+				special_m4 += 1
+	_check(special_m4 > 270 and special_m4 < 450, "special cache M4 rate is rare (%.1f%% in 4,000 rolls)" % (special_m4 / 40.0))
+
+
+func _m4_cache_pass(p: PlayerController) -> void:
+	_check_m4_loot()
+	var world := get_tree().current_scene.get_node("World") as World
+	var mon := world.monument
+	var specials := mon.crates.filter(func(crate): return crate.kind == MilitaryLoot.Kind.SPECIAL)
+	_check(specials.size() == 1, "monument places one special cache")
+	if specials.size() != 1:
+		return
+	for guard in mon.soldiers:
+		guard.debug_freeze = true
+	var crate: MilitaryCrate = specials[0]
+	var deck_guard := false
+	for guard in mon.soldiers:
+		if guard.state == Soldier.State.GUARD and guard.global_position.distance_to(crate.global_position) < 14.0:
+			deck_guard = true
+	_check(deck_guard, "a soldier guards the cache's deck")
+	p.global_position = crate.global_position + Vector3(-0.35, 0.10, 1.45)
+	p.velocity = Vector3.ZERO
+	await _wait(0.5)
+	_aim_at(p, crate.global_position + Vector3.UP * 0.25)
+	await _wait(0.45)
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	_check(inter.target_interactable == crate, "targeting the marked cache shows its interaction")
+	await _shot("08_special_cache")
+	await _tap(KEY_E)
+	await _wait(0.55)
+	_check(Game.container == crate and crate.opened, "E opens the unique cache")
+	await _shot("09_special_cache_open")
+	var index := 0
+	while index < crate.inventory.size() and crate.inventory.get_slot(index) == null:
+		index += 1
+	_check(index < crate.inventory.size(), "fresh cache has randomized supplies")
+	if index < crate.inventory.size():
+		var slot = crate.inventory.get_slot(index).duplicate(true)
+		var request := [[index, slot.id, slot.qty]]
+		_check(crate._server_take(2, request).is_empty(), "peer without the loot lock cannot withdraw")
+		var taken := crate._server_take(1, request)
+		_check(taken.size() == 1 and crate._server_take(1, request).is_empty(), "host removes a stack once even if a request is repeated")
+	await _tap(KEY_ESCAPE)
+	_check(crate.looter == 0, "closing the cache releases its loot lock")
+
+
+## Repeatable, rendered benchmark. Use the same resolution and --seed for both runs.
+func _monument_benchmark(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the monument FPS benchmark requires a rendered window")
+		return
+	var world := get_tree().current_scene.get_node("World") as World
+	var start := Vector3(IslandMap.MONUMENT.x - 35.0, 0, IslandMap.MONUMENT.y + 2.0)
+	p.global_position = start + Vector3.UP * (world.map.height_at(start.x, start.z) + 0.2)
+	p.rotation.y = -PI / 2.0
+	p.head.look(0.0, -p.head.pitch - 0.06)
+	p.stats.health = 10000.0
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	inter.inventory.slots[3] = {"id": &"ak47", "qty": 1, "ammo": 30}
+	inter.select_slot(3)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	Soldier.benchmark_enabled = true
+	await _wait(1.5)
+	var report := func(label: String) -> void:
+		Soldier.benchmark_usec = 0
+		var frame_ms: Array[float] = []
+		var gpu := 0.0
+		var render_cpu := 0.0
+		var draws := 0.0
+		var began := Time.get_ticks_usec()
+		var previous := began
+		while previous - began < 3200000:
+			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			frame_ms.append((now - previous) / 1000.0)
+			previous = now
+			gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+			render_cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+			draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		var n := float(frame_ms.size())
+		frame_ms.sort()
+		var mem := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+		var vram := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0
+		var gpu_time := "%.2f ms" % (gpu / n) if gpu > 0.0 else "unavailable"
+		var line := "PERF %s | %.1f fps | %.2f ms avg / %.2f ms p95 | GPU %s | render CPU %.2f ms | NPC CPU %.3f ms/frame | %.0f total draws | %.0f MiB tracked RAM / %.0f MiB tracked video" % [
+			label, n * 1000000.0 / (previous - began), (previous - began) / (n * 1000.0),
+			frame_ms[int((n - 1) * 0.95)], gpu_time, render_cpu / n,
+			Soldier.benchmark_usec / (1000.0 * n), draws / n, mem, vram]
+		print("[AutoTest] ", line)
+		results.append(line)
+	Input.action_press("move_forward")
+	await report.call("gate approach")
+	await report.call("yard traversal")
+	Input.action_release("move_forward")
+	await _wait(0.30)
+	var guard: Soldier = world.monument.soldiers[0]
+	_aim_at(p, guard.global_position + Vector3.UP * 1.35)
+	var hp := p.stats.health
+	Input.action_press("use")
+	await report.call("combat")
+	Input.action_release("use")
+	_check(p.stats.health < hp or guard.health < Soldier.MAX_HEALTH, "combat route exchanged damage")
+	if "--render-diagnostics" in OS.get_cmdline_user_args():
+		for npc in world.monument.soldiers:
+			npc.debug_freeze = true
+		await _wait(0.8)
+		await report.call("diagnostic control")
+		var sun := (get_tree().current_scene.get_node("Environment") as SkyEnvironment).sun
+		sun.shadow_enabled = false
+		await report.call("diagnostic sun shadows off")
+		sun.shadow_enabled = true
+		world.vegetation.hide()
+		await report.call("diagnostic vegetation off")
+		world.vegetation.show()
+		world.monument.hide()
+		await report.call("diagnostic monument off")
+		world.monument.show()
+	Soldier.benchmark_enabled = false
+	await _shot("monument_combat_view")
+
+
+func _double_barrel_test(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch - 0.05)
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var gun := p.get_node("Weapons") as WeaponController
+	var vm := gun.vm
+	var events: Array[String] = []
+	var barrels: Array[String] = []
+	vm.clip_event.connect(func(n: String): events.append(n))
+	gun.fired.connect(func(): barrels.append(vm._muzzle_part))
+	inter.inventory.add_item(&"shotgun", 1)
+	inter.inventory.add_item(&"shotgun_shells", 3)
+	inter.select_slot(3)
+	await _wait_for_pose(func(): return vm.is_ready())
+	_check(gun.loaded() == 2 and gun.reserve() == 3, "picking up the shotgun starts with two shells chambered")
+	var hud := get_tree().current_scene.get_node("UI/HUD") as HUD
+	_check(hud._weapon_hud._ammo_sub.text == "3 shotgun shells", "the HUD labels the reserve as shotgun shells")
+	_check(Items.get_item(&"revolver").held_model != null, "the revolver is still registered")
+	var named := ["Receiver", "BreakAction", "BarrelAssembly", "MuzzleL", "MuzzleR", "ChamberL", "ChamberR", "SightFront", "SightRear"]
+	var fitted := named.all(func(part): return vm.parts.has(part))
+	_check(fitted, "the supplied model has the receiver, hinge, barrels, chambers, and sights")
+	if not fitted:
+		return
+	var hinge: Node3D = vm.parts.BreakAction
+	_check(vm.parts.BarrelAssembly.get_parent() == hinge and vm.parts.ChamberL.get_parent() == hinge
+		and vm.parts.MuzzleR.get_parent() == hinge, "the barrel assembly and its sockets move with the hinge")
+	var item_space := vm.skel.global_transform.affine_inverse() * vm.item_root.global_transform
+	var grips_reached := true
+	for side in ["l", "r"]:
+		var grip: Transform3D = item_space * vm.profile.grips[side]
+		grips_reached = grips_reached and vm.rig.palm_xf(side).origin.distance_to(grip.origin) < 0.045
+	_check(grips_reached, "both palms reach the fitted stock and fore-end")
+	await _shot("shotgun_idle")
+	Input.action_press("aim")
+	await _wait_for_pose(func(): return vm.aim > 0.99)
+	var camera := p.head.camera
+	var center := get_viewport().get_visible_rect().size * 0.5
+	var front := camera.unproject_position(vm.apparent_world(vm.parts.SightFront.global_position))
+	var rear := camera.unproject_position(vm.apparent_world(vm.parts.SightRear.global_position))
+	_check(front.distance_to(center) < 14.0 and rear.distance_to(center) < 14.0, "the new front and rear sights line up with the crosshair")
+	await _shot("shotgun_aim")
+	Input.action_release("aim")
+	await _wait(0.24)
+	Input.action_press("use")
+	await _wait_for_pose(func(): return barrels.size() >= 1)
+	await _shot("shotgun_left_shot")
+	await _wait(0.56)
+	_check(gun.loaded() == 1 and barrels == ["MuzzleL"], "holding the first click fires only the left barrel")
+	_check(is_zero_approx(vm._flash_light.light_energy), "muzzle light turns off after the flash")
+	Input.action_release("use")
+	await _frames(3)
+	Input.action_press("use")
+	await _wait_for_pose(func(): return barrels.size() >= 2)
+	await _shot("shotgun_right_shot")
+	Input.action_release("use")
+	await _wait(0.54)
+	_check(gun.loaded() == 0 and barrels == ["MuzzleL", "MuzzleR"], "second click fires the right barrel and empties the shotgun")
+	Input.action_press("use")
+	await _wait(0.36)
+	Input.action_release("use")
+	_check(barrels.size() == 2, "an empty chamber does not fire")
+	_check(gun.reload(), "empty shotgun starts its break-action reload")
+	await _wait_for_pose(func(): return vm.clip_t > 0.8)
+	await _shot("shotgun_open_reload")
+	_check(vm.parts.BreakAction.rotation.x < -0.40, "the barrel assembly hinges open")
+	await _wait_for_pose(func(): return vm.clip_name == "")
+	_check(gun.loaded() == 2 and gun.reserve() == 1 and events.count("shell") == 2
+		and events.count("extract") == 1, "reload extracts both empties and consumes exactly two fresh shells")
+	_check(is_zero_approx(vm.parts.BreakAction.rotation.x), "the action closes after reloading")
+	for i in 2:
+		Input.action_press("use")
+		await _wait_for_pose(func(): return gun.loaded() == 1 - i)
+		Input.action_release("use")
+		await _wait(0.5)
+	events.clear()
+	_check(gun.reload(), "shotgun can reload with one reserve shell")
+	await _wait_for_pose(func(): return vm.clip_name == "")
+	_check(gun.loaded() == 1 and gun.reserve() == 0 and events.count("shell") == 1,
+		"partial reload seats one shell and the HUD count stays correct")
+
+
+func _ak_model_test(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch - 0.04)
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var gun := p.get_node("Weapons") as WeaponController
+	var vm := gun.vm
+	inter.inventory.add_item(&"ak47", 1, {"ammo": 4})
+	inter.inventory.add_item(&"rifle_ammo", 50)
+	inter.select_slot(3)
+	await _wait_for_pose(func(): return vm.is_ready())
+	var required := ["Rifle", "Magazine", "Bolt", "Muzzle", "Ejection", "SightFront", "SightRear"]
+	_check(required.all(func(part): return vm.parts.has(part)), "the new model has its rifle, magazine, bolt and effect sockets")
+	if not required.all(func(part): return vm.parts.has(part)):
+		return
+	var mag: Node3D = vm.parts.Magazine
+	var bolt: Node3D = vm.parts.Bolt
+	var seated_mag := mag.transform
+	var seated_bolt := bolt.transform
+	var item_space := vm.skel.global_transform.affine_inverse() * vm.item_root.global_transform
+	var reached := true
+	for side in ["l", "r"]:
+		var grip: Transform3D = item_space * vm.profile.grips[side]
+		reached = reached and vm.rig.palm_xf(side).origin.distance_to(grip.origin) < 0.036
+	_check(reached, "both palms reach the new wooden grips")
+	await _shot("01_ak_idle")
+
+	Input.action_press("aim")
+	await _wait_for_pose(func(): return vm.aim > 0.99)
+	var camera := p.head.camera
+	var center := get_viewport().get_visible_rect().size * 0.5
+	var front := camera.unproject_position(vm.apparent_world(vm.parts.SightFront.global_position))
+	var rear := camera.unproject_position(vm.apparent_world(vm.parts.SightRear.global_position))
+	_check(front.distance_to(center) < 14.0 and rear.distance_to(center) < 14.0, "front and rear sights align near the crosshair")
+	await _shot("02_ak_aim")
+	Input.action_release("aim")
+	await _wait(0.22)
+
+	Input.action_press("use")
+	await _wait_for_pose(func(): return gun.loaded() < 4)
+	Input.action_release("use")
+	await _wait_for_pose(func(): return bolt.position.z > seated_bolt.origin.z + 0.02)
+	_check(gun.loaded() == 3 and vm._flash.visible and not vm._casings.is_empty(), "a shot consumes one round and plays muzzle and ejection effects")
+	_check(bolt.position.z > seated_bolt.origin.z + 0.02, "the charging handle moves on the shot")
+	await _shot("03_ak_shot")
+	await _wait(0.25)
+	_check(bolt.transform.is_equal_approx(seated_bolt), "the handle returns after the shot")
+
+	var ammo_before := gun.loaded()
+	var reserve_before := gun.reserve()
+	var events: Array[String] = []
+	vm.clip_event.connect(func(event: String): events.append(event))
+	_check(gun.reload(), "reload starts on the new rifle")
+	await _wait_for_pose(func(): return vm.mag_state == 1 and mag.position.distance_to(seated_mag.origin) > 0.05)
+	_check(mag.visible and mag.position.distance_to(seated_mag.origin) > 0.05, "the taped magazine detaches and follows the support hand")
+	await _shot("04_ak_mag_out")
+	await _wait_for_pose(func(): return vm.clip_t >= 1.98)
+	await _shot("05_ak_charge")
+	await _wait_for_pose(func(): return vm.clip_name == "")
+	_check(mag.transform.is_equal_approx(seated_mag) and mag.visible and events.has("bolt"), "reload seats the magazine and racks the bolt")
+	_check(gun.loaded() == 30 and gun.reserve() == reserve_before - (30 - ammo_before), "reload updates the magazine and reserve counts")
+	_check(gun.inspect(), "the rifle can be inspected with F")
+	await _wait_for_pose(func(): return vm.clip_t > 0.6)
+	await _shot("06_ak_inspect")
+	await _wait_for_pose(func(): return vm.clip_name == "")
+	_check(inter.drop(inter.inventory, 3), "dropping the AK creates its world pickup")
+	await _wait_for_pose(func(): return vm.item_id == &"")
+	var pickup := _pickups_of(&"ak47", p.global_position, 4.0)
+	_check(not pickup.is_empty(), "the new rifle is available as a world pickup")
+
+
+func _basic_outfit_test(p: PlayerController) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	var world := get_tree().current_scene.get_node("World") as World
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var body := p.get_node("Body") as PlayerBody
+	var kit := LootManager.BASIC_CLOTH_SET
+	var by_dist := world.loot.crates.duplicate()
+	by_dist.sort_custom(func(a, b): return world.map.wake_dist(a.global_position.x, a.global_position.z) < world.map.wake_dist(b.global_position.x, b.global_position.z))
+	var crate := by_dist[0] as LootContainer
+	_check(kit.all(func(id): return crate.inventory.count(id) == 1), "the nearest supply crate contains all four pieces")
+	_check(kit.all(func(id): return Items.get_item(id).icon != null), "all four items have rendered inventory icons")
+	await _stand_near(p, crate.global_position, 1.5)
+	_aim_at(p, crate.global_position + Vector3.UP * 0.20)
+	await _frames(5)
+	await _tap(KEY_E)
+	_check(Game.container == crate, "the gear is available through the normal loot interaction")
+	for i in crate.inventory.size():
+		var slot = crate.inventory.get_slot(i)
+		if slot and slot.id in kit:
+			inter.inventory.quick_add_from(crate.inventory, i)
+	for i in inter.inventory.storage_size:
+		var slot = inter.inventory.get_slot(i)
+		if slot and slot.id in kit:
+			inter.inventory.toggle_equip(i)
+	await _frames(4)
+	_check(kit.all(func(id): return id in inter.inventory.equipped()), "each piece equips in its own slot")
+	_check(is_equal_approx(p.stats.armor_fraction(), 0.07), "wearing the full cloth set gives 7 percent armour")
+	var valid := true
+	for id in kit:
+		var path := NodePath(Items.get_item(id).outfit_mesh)
+		var mesh := body.shadow_skel.get_node_or_null(path) as MeshInstance3D
+		valid = valid and mesh != null and mesh.visible and mesh.skin != null and mesh.skeleton == NodePath("..")
+	_check(valid, "the dressed meshes render on the survivor's live skeleton")
+	var arm_skeleton := body.viewmodel.skel
+	_check(arm_skeleton.has_node(NodePath(Outfit.BASIC_SHIRT)) and not arm_skeleton.has_node(NodePath(Outfit.BASIC_WRAP)),
+		"the shirt sleeves render in first person while the scarf stays clear of the lens")
+	await _shot("field_outfit_inventory")
+	Game.set_state(Game.State.PLAYING)
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch)
+	inter.select_slot(5)
+	await _wait(0.75)
+	await _third_person_shot(p, "field_outfit_standing")
+	Input.action_press("crouch")
+	await _wait(0.36)
+	_check(p.is_crouching, "the equipped survivor can crouch")
+	await _third_person_shot(p, "field_outfit_crouch")
+	Input.action_release("crouch")
+
+	var craft := p.get_node("Crafting") as CraftingQueue
+	_check(kit.all(func(id): return craft.recipe_for(id) != null), "each cloth piece has a crafting recipe")
+	var scrap := craft.recipe_for(&"cloth_facewrap")
+	var old_amount := inter.inventory.count(&"cloth_facewrap")
+	var old_cloth := inter.inventory.count(&"cloth")
+	inter.inventory.add_item(&"cloth", 4)
+	_check(craft.enqueue(scrap), "a face wrap can be queued with four cloth")
+	await _wait(4.7)
+	_check(inter.inventory.count(&"cloth_facewrap") == old_amount + 1
+		and inter.inventory.count(&"cloth") == old_cloth, "the recipe consumes cloth and delivers a face wrap")
+	var wraps := inter.inventory.equip_index(ItemData.Slot.HEAD)
+	inter.inventory.toggle_equip(wraps)
+	_check(not body.shadow_skel.get_node(NodePath(Outfit.BASIC_WRAP)).visible, "removing the face wrap hides its mesh")

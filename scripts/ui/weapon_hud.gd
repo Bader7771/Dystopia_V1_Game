@@ -78,7 +78,8 @@ func _refresh() -> void:
 	if w.kind == WeaponData.Kind.FIREARM:
 		_ammo.text = "%d / %d" % [weapons.loaded(), w.mag_size]
 		_ammo.add_theme_color_override("font_color", UIStyle.HEALTH if weapons.loaded() == 0 else UIStyle.TEXT)
-		_ammo_sub.text = "%d rifle ammo" % weapons.reserve()
+		var ammo := Items.get_item(w.ammo_item)
+		_ammo_sub.text = "%d %s" % [weapons.reserve(), ammo.display_name.to_lower() if ammo else "rounds"]
 	else:
 		var n := weapons.reserve()
 		_ammo.text = str(n)

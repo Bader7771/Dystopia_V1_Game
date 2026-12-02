@@ -39,9 +39,9 @@ const EYE := 1.62
 
 const GUNS := {
 	"rifle": {"model": "res://assets/models/items/ak47.glb", "sound": "ak_fire", "damage": Vector2(8, 11), "pellets": 1,
-		"burst": Vector2i(2, 4), "interval": 0.14, "pause": Vector2(1.3, 2.2), "range": 70.0, "spread": 0.028, "hand": 0.34},
+		"burst": Vector2i(2, 4), "interval": 0.14, "pause": Vector2(1.3, 2.2), "range": 70.0, "spread": 0.028, "hand": 0.30},
 	"shotgun": {"model": "res://assets/models/items/shotgun.glb", "sound": "shotgun_fire", "damage": Vector2(5, 7), "pellets": 6,
-		"burst": Vector2i(1, 1), "interval": 1.0, "pause": Vector2(1.3, 1.8), "range": 20.0, "spread": 0.065, "hand": 0.3},
+		"burst": Vector2i(1, 1), "interval": 1.0, "pause": Vector2(1.3, 1.8), "range": 20.0, "spread": 0.065, "hand": 0.385},
 }
 
 var gun := "rifle"
@@ -89,7 +89,13 @@ var _stuck_t := 0.0
 var _stuck_from := Vector3.ZERO
 var _detour := Vector3.ZERO
 var _detour_t := 0.0
-var _anim_skip := 0
+var _pose_elapsed := 0.0
+var _player_scan_left := 0.0
+var _steer_left := 0.0
+var _steer_input := Vector3.ZERO
+var _steer_output := Vector3.ZERO
+static var benchmark_enabled := false
+static var benchmark_usec := 0
 var _sleeping := false
 var debug_freeze := false                 ## tests: no AI (pose inspection)
 var shots_fired := 0                      ## stats (tests / tuning)
@@ -134,14 +140,14 @@ func _ready() -> void:
 	var g: Dictionary = GUNS[gun]
 	_gun_node = (load(g.model) as PackedScene).instantiate() as Node3D
 	(_skel.get_parent() as Node3D).add_child(_gun_node)
-	_muzzle = _gun_node.find_child("Muzzle", true, false) as Node3D
+	_muzzle = _gun_node.find_child("MuzzleL" if gun == "shotgun" else "Muzzle", true, false) as Node3D
 	_flash = OmniLight3D.new()
 	_flash.light_color = Color(1.0, 0.75, 0.4)
 	_flash.omni_range = 6.0
 	_flash.light_energy = 0.0
 	_gun_node.add_child(_flash)
 	if _muzzle:
-		_flash.position = _muzzle.position
+		_flash.position = _gun_node.to_local(_muzzle.global_position)
 	health = MAX_HEALTH
 	if route.is_empty():
 		global_position = post
@@ -265,9 +271,21 @@ func _enter(s: State) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if benchmark_enabled:
+		var started := Time.get_ticks_usec()
+		_tick_ai(delta)
+		benchmark_usec += Time.get_ticks_usec() - started
+	else:
+		_tick_ai(delta)
+
+
+func _tick_ai(delta: float) -> void:
 	if Game.state == Game.State.PAUSED or Game.state == Game.State.LOADING:
 		return
-	_player = _closest_player()
+	_player_scan_left -= delta
+	if _player_scan_left <= 0.0 or not is_instance_valid(_player):
+		_player_scan_left = 0.25
+		_player = _closest_player()
 	_player_dist = global_position.distance_to(_player.global_position) if _player else 999.0
 	_sleeping = _player_dist > SLEEP_DIST
 	if _flash_t > 0.0:
@@ -530,11 +548,12 @@ func _nearest_route_point() -> int:
 
 func _move(delta: float) -> void:
 	var desired := Vector3.ZERO
+	_steer_left -= delta
 	if _speed_want > 0.05:
 		var to := _target - global_position
 		to.y = 0.0
 		if to.length() > 0.3:
-			desired = _steer(to.normalized())
+			desired = to.normalized()
 	# stuck: barely moved while trying to walk -> short detour
 	_stuck_t += delta
 	if _stuck_t > 1.0:
@@ -547,7 +566,15 @@ func _move(delta: float) -> void:
 		_stuck_from = global_position
 	if _detour_t > 0.0:
 		_detour_t -= delta
-		desired = _steer(_detour)
+		desired = _detour
+	if desired != Vector3.ZERO:
+		if _steer_left <= 0.0 or _steer_input.dot(desired) < 0.86:
+			_steer_input = desired
+			_steer_output = _steer(desired)
+			_steer_left = 0.085 if _player_dist < 55.0 else 0.15
+		desired = _steer_output
+	else:
+		_steer_left = 0.0
 	var hv := Vector3(velocity.x, 0, velocity.z).move_toward(desired * _speed_want, 10.0 * delta)
 	velocity.x = hv.x
 	velocity.z = hv.z
@@ -556,7 +583,8 @@ func _move(delta: float) -> void:
 	if hv.length() > 0.4 and state != State.COMBAT and state != State.ALERT:
 		_look_yaw = atan2(-hv.x, -hv.z)
 	rotation.y = lerp_angle(rotation.y, _look_yaw, clampf(delta * 6.0, 0.0, 1.0))
-	move_and_slide()
+	if not is_on_floor() or hv.length_squared() > 0.0001 or desired != Vector3.ZERO:
+		move_and_slide()
 
 
 ## Feeler rays at waist height bend the wanted direction around walls, crates and barrels.
@@ -582,21 +610,31 @@ func _steer(dir: Vector3) -> Vector3:
 # ================================================================ animation (every peer)
 
 func _process(delta: float) -> void:
+	if benchmark_enabled:
+		var started := Time.get_ticks_usec()
+		_tick_pose(delta)
+		benchmark_usec += Time.get_ticks_usec() - started
+	else:
+		_tick_pose(delta)
+
+
+func _tick_pose(delta: float) -> void:
 	if _skel == null or Game.state == Game.State.PAUSED or _sleeping:
 		return
 	if not multiplayer.is_server():
 		state = net_state as State
 	if state == State.DEAD:
 		return
-	# animation LOD: every frame up close, every 3rd at range
-	if _player_dist > 60.0:
-		_anim_skip = (_anim_skip + 1) % 3
-		if _anim_skip != 0:
-			return
-		delta *= 3.0
+	# Cap pose solves independently of the display refresh rate. The host's movement and shot timers stay at physics rate.
+	_pose_elapsed += delta
+	var pose_interval := 1.0 / 15.0 if _player_dist > 65.0 else (1.0 / 42.0 if state == State.COMBAT else 1.0 / 30.0)
+	if _pose_elapsed < pose_interval:
+		return
+	var elapsed := _pose_elapsed
+	_pose_elapsed = 0.0
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var local_v := global_transform.basis.inverse() * velocity
-	_anim.update(delta, speed, -1.0 if local_v.z > 0.3 else 1.0, is_on_floor(), false, false, aim_pitch * 0.5)
+	_anim.update(elapsed, speed, -1.0 if local_v.z > 0.3 else 1.0, is_on_floor(), false, false, aim_pitch * 0.5, false)
 	_pose_rifle()
 
 
@@ -676,7 +714,7 @@ func _fx_die(contents: Array) -> void:
 	var tg := create_tween()
 	tg.tween_property(_gun_node, "global_position", rest, 0.5).set_ease(Tween.EASE_IN)
 	tg.parallel().tween_property(_gun_node, "rotation", Vector3(0, rotation.y + 1.3, PI / 2), 0.5)
-	_anim.update(0.5, 0.0, 1.0, true, false, false, 0.0)
+	_anim.update(0.5, 0.0, 1.0, true, false, false, 0.0, false)
 	var limp := _anim.last_rotations.duplicate()
 	limp["upperarm_l"] = CharacterAnimator.rx(-0.4) * CharacterAnimator.rz(-1.1)
 	limp["upperarm_r"] = CharacterAnimator.rx(-0.6) * CharacterAnimator.rz(1.2)

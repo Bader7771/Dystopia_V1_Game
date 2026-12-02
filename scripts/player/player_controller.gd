@@ -4,9 +4,9 @@ extends CharacterBody3D
 
 signal landed(impact_speed: float)
 
-@export var walk_speed := 4.3
-@export var sprint_speed := 7.2
-@export var crouch_speed := 2.2
+@export var walk_speed := 3.55
+@export var sprint_speed := 6.8
+@export var crouch_speed := 1.85
 @export var ground_accel := 11.0
 @export var ground_decel := 13.0
 @export var air_accel := 2.2
@@ -25,9 +25,12 @@ var is_crouching := false
 var move_input := Vector2.ZERO
 var _was_on_floor := true
 var _prev_vy := 0.0
+var _standing_clearance := SphereShape3D.new()
 
 
 func _ready() -> void:
+	collider.shape = collider.shape.duplicate()
+	_standing_clearance.radius = (collider.shape as CapsuleShape3D).radius
 	floor_snap_length = 0.45
 	floor_max_angle = deg_to_rad(48.0)
 	collision_mask = 1 | 16          # world + creatures
@@ -67,7 +70,9 @@ func _on_died() -> void:
 func _physics_process(delta: float) -> void:
 	var playing := Game.is_playing()
 	move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back") if playing else Vector2.ZERO
-	is_crouching = playing and Input.is_action_pressed("crouch")
+	var cap := collider.shape as CapsuleShape3D
+	var crouch_pressed := playing and Input.is_action_pressed("crouch")
+	is_crouching = crouch_pressed or (cap.height < stand_height and not _can_stand(cap))
 	is_sprinting = playing and Input.is_action_pressed("sprint") and move_input.y < -0.1 and not is_crouching and stats.stamina > 1.0
 
 	var target_speed := walk_speed
@@ -112,10 +117,20 @@ func _physics_process(delta: float) -> void:
 		global_position.z = flat.y
 
 	# crouch collider
-	var cap := collider.shape as CapsuleShape3D
 	var want := crouch_height if is_crouching else stand_height
 	cap.height = move_toward(cap.height, want, delta * 4.0)
 	collider.position.y = cap.height * 0.5
+
+
+## Sweep the top of the capsule through the space gained by standing.
+func _can_stand(cap: CapsuleShape3D) -> bool:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _standing_clearance
+	query.transform.origin = global_position + Vector3.UP * (cap.height - cap.radius)
+	query.motion = Vector3.UP * (stand_height - cap.height)
+	query.exclude = [get_rid()]
+	query.collision_mask = collision_mask
+	return get_world_3d().direct_space_state.cast_motion(query)[0] >= 0.999
 
 
 func horizontal_speed() -> float:

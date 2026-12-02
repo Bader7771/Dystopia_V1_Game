@@ -13,6 +13,14 @@ var view_arms: Node3D
 var viewmodel: Viewmodel
 var cinematic := false
 var shadow_skel: Skeleton3D
+var _previous_yaw := 0.0
+var _yaw_lag := 0.0
+var _reach_time := 0.0
+var _world_rig := ArmRig.new()
+var _world_item: Node3D
+var _world_moving_parts: Dictionary[String, Node3D] = {}
+var _world_item_id: StringName = &""
+var _world_item_pose := Transform3D.IDENTITY
 var held_root: Node3D       ## the first-person item (child of the viewmodel)
 
 @onready var player: PlayerController = get_parent()
@@ -31,6 +39,9 @@ func _ready() -> void:
 	view_arms = viewmodel.arms
 	held_root = viewmodel.item_root
 	animator.setup(shadow_skel)
+	_world_rig.setup(shadow_skel)
+	_previous_yaw = player.rotation.y
+	player.landed.connect(animator.land)
 
 
 func _spawn(scene: PackedScene, nm: String, parent: Node) -> Node3D:
@@ -65,6 +76,8 @@ func apply_outfit(worn: Array) -> void:
 ## and the first-person arms are hidden.
 func set_cinematic(on: bool) -> void:
 	cinematic = on
+	if _world_item:
+		_world_item.visible = not on
 	viewmodel.visible = not on
 	Outfit.set_shadow(shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	if not on:
@@ -90,14 +103,86 @@ func add_look_sway(rel: Vector2) -> void:
 	viewmodel.add_look_sway(rel)
 
 
+## Brief weight shift when using something at knee height or below.
+func reach_down() -> void:
+	if player.is_on_floor() and player.head.pitch < -0.45:
+		_reach_time = 0.48
+
+
 func _process(delta: float) -> void:
 	if cinematic:
+		_previous_yaw = player.rotation.y
 		return
-	var v := player.velocity
-	var local_v := player.global_transform.basis.inverse() * v
-	var fwd := -1.0 if local_v.z > 0.3 else 1.0
-	animator.swing = viewmodel.attack_progress   # the world body (shadow) swings along
-	animator.update(delta, player.horizontal_speed(), fwd, player.is_on_floor(), player.is_crouching, is_holding(), player.head.pitch)
-	CharacterAnimator.apply(shadow_skel, animator.body_pose)
-	var drop := (player.stand_height - (player.collider.shape as CapsuleShape3D).height) * 0.9
-	(shadow_skel.get_parent() as Node3D).position.y = -drop
+	var yaw_change := angle_difference(_previous_yaw, player.rotation.y)
+	_previous_yaw = player.rotation.y
+	_yaw_lag = clampf(_yaw_lag - yaw_change, -0.46, 0.46) * exp(-delta * 10.0)
+	shadow_root.rotation.y = PI + _yaw_lag
+	var grounded := player.is_on_floor()
+	var inv := shadow_root.global_basis.inverse()
+	var velocity := player.get_real_velocity()
+	var motion := inv * Vector3(velocity.x, 0.0, velocity.z)
+	var floor_up := inv * player.get_floor_normal() if grounded else Vector3.UP
+	var yaw_rate := yaw_change / maxf(delta, 0.001)
+	var height := (player.collider.shape as CapsuleShape3D).height
+	var crouch := inverse_lerp(player.stand_height, player.crouch_height, height)
+	_reach_time = move_toward(_reach_time, 0.0, delta)
+	var reach := sin(_reach_time / 0.48 * PI)
+	animator.swing = viewmodel.attack_progress
+	animator.update_player(delta, motion, velocity.y, grounded, floor_up, crouch, player.head.pitch,
+		yaw_rate, viewmodel.item_id, reach, viewmodel.body_weapon_motion())
+	animator.apply_player(shadow_skel)
+	_pose_world_item(delta)
+
+
+func _pose_world_item(delta: float) -> void:
+	if _world_item_id != viewmodel.item_id:
+		if _world_item:
+			_world_item.queue_free()
+			_world_item = null
+			_world_moving_parts.clear()
+		_world_item_id = viewmodel.item_id
+		if viewmodel.item:
+			_world_item = (Items.get_item(_world_item_id).held_model as PackedScene).instantiate() as Node3D
+			shadow_skel.add_child(_world_item)
+			for part_name in ["BreakAction", "Magazine", "Bolt"]:
+				var part := _world_item.find_child(part_name, true, false) as Node3D
+				if part:
+					_world_moving_parts[part_name] = part
+			Outfit.set_shadow(_world_item, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+			_world_item_pose = shadow_skel.global_transform.affine_inverse() * viewmodel.item_root.global_transform
+	if _world_item == null:
+		_world_rig.curl("l", ArmRig.RELAXED_CURL)
+		_world_rig.curl("r", ArmRig.RELAXED_CURL)
+		return
+	var to_skel := shadow_skel.global_transform.affine_inverse()
+	var camera_to_skel := to_skel * viewmodel.global_transform
+	var profile := viewmodel.profile
+	var target := to_skel * viewmodel.item_root.global_transform
+	if profile.has("world_carry"):
+		var action := sin(PI * viewmodel.attack_progress)
+		var pitch := player.head.pitch * lerpf(0.30, 0.85, action)
+		var tool_pivot := Transform3D(player.global_basis * Basis(Vector3.RIGHT, pitch), viewmodel.global_position)
+		var carry := viewmodel.global_transform.affine_inverse() * viewmodel.item_root.global_transform
+		carry.origin += (profile.world_carry as Vector3) * (1.0 - action * 0.7)
+		carry.basis = Basis(Vector3.BACK, -0.20 * (1.0 - action)) * carry.basis
+		target = to_skel * tool_pivot * carry
+	_world_item_pose = _world_item_pose.interpolate_with(target, 1.0 - exp(-delta * 30.0))
+	var main: String = profile.anchor
+	var support := "l" if main == "r" else "r"
+	var grip: Transform3D = profile.grips[main]
+	_world_rig.solve_arm(main, _world_item_pose * grip, profile.poles[main], 0.55, true)
+	var item_frame := _world_rig.palm_xf(main) * grip.affine_inverse()
+	_world_item.transform = item_frame
+	for part_name in _world_moving_parts:
+		var animated: Node3D = viewmodel.parts.get(part_name)
+		if animated:
+			var part := _world_moving_parts[part_name]
+			part.transform = animated.transform
+			part.visible = animated.visible
+	var other = viewmodel.support_target(support, item_frame, camera_to_skel)
+	if other != null:
+		_world_rig.solve_arm(support, other, profile.poles.get(support, Vector3.DOWN), 0.55, true)
+		_world_rig.curl(support, viewmodel.support_curl(support))
+	else:
+		_world_rig.curl(support, ArmRig.RELAXED_CURL)
+	_world_rig.curl(main, profile.curls[main])

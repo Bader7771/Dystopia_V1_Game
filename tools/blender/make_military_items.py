@@ -1,4 +1,4 @@
-"""Military items for the abandoned supply station: M4-style carbine, pump shotgun, revolver, their ammunition,
+"""Military items for the abandoned supply station: M4-style carbine, revolver, their ammunition,
 weapon parts, medical supplies, the three military loot crates, and inventory icons (armour icons are recoloured
 from the existing clothing icons, since armour reuses the survivor's outfit meshes).
 
@@ -264,29 +264,6 @@ def build_m4(M):
     empty("SightRear", (0, -0.055, 0.088)); empty("SightFront", (0, 0.39, 0.088))
 
 
-def build_shotgun(M):
-    S, W = [], []
-    rec = cube("receiver", (-0.016, -0.085, -0.005), (0.016, 0.12, 0.055)); S.append(finish(rec, None, bevel=0.003))
-    bar = tube("barrel", 0.12, 0.64, 0.0115, z=0.038, verts=16); S.append(finish(bar, None))
-    rib = cube("rib", (-0.003, 0.12, 0.049), (0.003, 0.64, 0.053)); S.append(finish(rib, None))
-    mt = tube("magtube", 0.12, 0.57, 0.0115, z=0.01, verts=14); S.append(finish(mt, None))
-    cap = tube("cap", 0.57, 0.59, 0.013, z=0.01, verts=14); S.append(finish(cap, None))
-    bead = tube("bead", 0.625, 0.632, 0.003, z=0.055, verts=8); S.append(finish(bead, None))
-    tg = sweep("guard", [Vector((0, y, -0.01 - 0.016 * math.sin((y + 0.02) / 0.06 * math.pi))) for y in np.linspace(-0.02, 0.04, 8)], lambda t: (0.004, 0.003), 8)
-    S.append(finish(tg, None))
-    trig = prism("trigger", [(0.0, -0.005), (0.006, -0.005), (-0.004, -0.028), (-0.008, -0.026)][::-1], -0.003, 0.003)
-    S.append(finish(trig, None))
-    stock = prism("stock", [(-0.08, 0.045), (-0.08, -0.012), (-0.115, -0.06), (-0.165, -0.065), (-0.43, -0.125),
-                            (-0.44, -0.112), (-0.44, 0.03), (-0.2, 0.04), (-0.12, 0.047)][::-1], -0.02, 0.02)
-    W.append(finish(stock, None, bevel=0.006, uv=6.0))
-    pad = cube("pad", (-0.022, -0.455, -0.128), (0.022, -0.44, 0.034)); finish(pad, M["polymer"], bevel=0.004)
-    steel = join_all(S, "Shotgun"); steel.data.materials.append(M["steel_dark"])
-    wood = join_all(W, "ShotgunStock"); wood.data.materials.append(M["gunwood"])
-    pump = tube("Pump", 0.2, 0.36, 0.021, z=0.016, verts=16); finish(pump, M["gunwood"], uv=6.0)
-    empty("Muzzle", (0, 0.645, 0.038)); empty("Ejection", (0.017, 0.05, 0.03))
-    empty("SightRear", (0, 0.1, 0.056)); empty("SightFront", (0, 0.628, 0.056))
-
-
 def build_revolver(M):
     S = []
     fr = prism("frame", [(-0.035, -0.002), (0.055, -0.002), (0.055, 0.052), (0.0, 0.058), (-0.035, 0.05)][::-1], -0.011, 0.011)
@@ -400,9 +377,8 @@ for kind in ("weapon", "armor", "medical"):
         build_crate(kind); export_scene(os.path.join(OUT_C, "mil_crate_%s.glb" % kind))
 
 # m4.glb is built by tools/blender/m4_model.py (detailed, baked PBR); build_m4 here is the old primitive version
-for nm, b in (("shotgun", build_shotgun), ("revolver", build_revolver)):
-    if want(nm):
-        M = fresh_mil(); b(M); export_scene(os.path.join(OUT_M, nm + ".glb"))
+if want("revolver"):
+    M = fresh_mil(); build_revolver(M); export_scene(os.path.join(OUT_M, "revolver.glb"))
 for nm, b in (("pistol_ammo", build_pistol_ammo), ("shotgun_shells", build_shells), ("weapon_parts", build_weapon_parts),
               ("small_medkit", build_small_medkit), ("large_medkit", build_large_medkit), ("painkillers", build_painkillers)):
     if want(nm):
@@ -430,7 +406,6 @@ def import_m4(M):
 if want("icons") or want("icon_m4"):
     icon_mil("m4", import_m4, rot=(0, 0, math.radians(-90)), elev=8, azim=-90, pad=0.95)
 if want("icons"):
-    icon_mil("shotgun", build_shotgun, rot=(0, 0, math.radians(-90)), elev=8, azim=-90, pad=0.95)
     icon_mil("revolver", build_revolver, rot=(0, 0, math.radians(-90)), elev=8, azim=-90, pad=0.9)
     icon_mil("pistol_ammo", build_pistol_ammo, elev=35, azim=-55, lens=55, pad=1.0)
     icon_mil("shotgun_shells", build_shells, elev=35, azim=-60, lens=55, pad=1.0)

@@ -105,7 +105,7 @@ const PROPS := [
 const CRATES := [
 	[MilitaryLoot.Kind.WEAPON, true, -13.6, -21.8, 0.12, 0.0],      # back of the hangar
 	[MilitaryLoot.Kind.WEAPON, true, 19.4, 12.2, 0.17, -90.0],       # inside the open container
-	[MilitaryLoot.Kind.SPECIAL, false, 22.4, -14.6, 1.4, 180.0],    # THE special M4 cache: ruined hut on the chimney deck
+	[MilitaryLoot.Kind.SPECIAL, false, 21.65, -15.4, 1.4, 180.0],   # guarded hut, clear of the fallen beam
 	[MilitaryLoot.Kind.WEAPON, false, -26.0, -6.8, 0.0, 0.0],       # gate checkpoint
 	[MilitaryLoot.Kind.ARMOR, false, -15.2, 20.6, 0.12, 0.0],       # warehouse, back wall
 	[MilitaryLoot.Kind.ARMOR, false, -16.6, 9.4, 0.12, 90.0],       # warehouse, near the front
@@ -262,7 +262,10 @@ func _put(parent: Node3D, model: String, lx: float, lz: float, yaw: float, y_off
 			continue
 		var body := StaticBody3D.new()
 		var cs := CollisionShape3D.new()
-		cs.shape = _shape(mi.mesh, "tri" if helper else collide)
+		var shape_kind := "tri" if helper else ("box" if model == "fence" else collide)
+		cs.shape = _shape(mi.mesh, shape_kind)
+		if shape_kind == "box":
+			cs.position = mi.mesh.get_aabb().get_center()
 		if String(mi.name) == "COLStairs":
 			# the stair ramp sits below the tread nosings (0.2 m lips the player can't step over): push it 0.45 m
 			# out along the stair run so it rides just above every tread edge, ending level with the deck
@@ -277,7 +280,12 @@ func _put(parent: Node3D, model: String, lx: float, lz: float, yaw: float, y_off
 func _shape(mesh: Mesh, kind: String) -> Shape3D:
 	var key := "%d_%s" % [mesh.get_instance_id(), kind]
 	if not _shapes.has(key):
-		_shapes[key] = mesh.create_trimesh_shape() if kind == "tri" else mesh.create_convex_shape(true, true)
+		if kind == "box":
+			var panel := BoxShape3D.new()
+			panel.size = mesh.get_aabb().size
+			_shapes[key] = panel
+		else:
+			_shapes[key] = mesh.create_trimesh_shape() if kind == "tri" else mesh.create_convex_shape(true, true)
 	return _shapes[key]
 
 

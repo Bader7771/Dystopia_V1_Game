@@ -14,6 +14,7 @@ uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform vec4 recolor : source_color = vec4(1.0);   // military clothing: desaturate, then tint (white = off)
 uniform float roughness = 0.85;
 uniform sampler2D roughness_tex : hint_roughness_g, filter_linear_mipmap;
+uniform bool skin_finish = false;
 uniform bool has_rough = false;      // skin: per-pixel roughness (oily forehead / scalp, matte palms)
 uniform float specular = 0.35;
 uniform int clip_mode = 0;
@@ -53,8 +54,14 @@ void fragment() {
 		a.rgb = clamp(vec3(l) * recolor.rgb * 2.2, 0.0, 1.0);
 	}
 	if (alpha_cut && a.a < 0.5) discard;
+	float surface_roughness = has_rough ? texture(roughness_tex, UV * uv_scale).g : roughness;
+	if (skin_finish) {
+		float l = dot(a.rgb, vec3(0.3, 0.55, 0.15));
+		a.rgb = mix(a.rgb, vec3(l), 0.08);
+		surface_roughness = max(0.59, surface_roughness);
+	}
 	ALBEDO = FRONT_FACING ? a.rgb : a.rgb * 0.6;
-	ROUGHNESS = has_rough ? texture(roughness_tex, UV * uv_scale).g : roughness;
+	ROUGHNESS = surface_roughness;
 	SPECULAR = specular;
 	if (has_normal) {
 		NORMAL_MAP = texture(normal_tex, UV * uv_scale).rgb;

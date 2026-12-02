@@ -24,7 +24,7 @@ enum Kind { MELEE, FIREARM, BOW, SPEAR }
 @export var gather_damage := Vector2(19.0, 26.0)
 @export var noise_radius := 12.0      ## animals within this distance hear the attack
 @export var pellets := 1             ## firearm: projectiles per shot (shotgun buckshot), each doing `damage`
-@export var cycle_sound := ""        ## firearm: action sound after each shot (shotgun pump)
+@export var cycle_sound := ""        ## firearm: optional action sound after a shot
 @export var fire_sound := ""
 @export var hit_sound := ""
 

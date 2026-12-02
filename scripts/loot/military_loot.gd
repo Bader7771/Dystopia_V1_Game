@@ -13,10 +13,11 @@ extends RefCounted
 
 enum Kind { WEAPON, ARMOR, MEDICAL, SPECIAL, SOLDIER }
 
-const SPECIAL_M4_CHANCE := 0.3
+const SPECIAL_M4_CHANCE := 0.09
 ## When the special crate holds no M4 it gets one of these instead (id, weight, min, max)
 const SPECIAL_ALTERNATIVES := [
-	[&"kevlar_vest", 30, 1, 1], [&"military_helmet", 22, 1, 1], [&"shotgun", 20, 1, 1], [&"large_medkit", 28, 2, 2],
+	[&"kevlar_vest", 12, 1, 1], [&"military_helmet", 20, 1, 1], [&"shotgun", 12, 1, 1],
+	[&"large_medkit", 24, 1, 1], [&"weapon_parts", 32, 2, 4],
 ]
 
 const WEAPON_CHANCE := [0.30, 0.65]            # [standard, elite]
@@ -43,7 +44,7 @@ const TABLES := {
 	},
 	Kind.SPECIAL: {
 		"rolls": [[2, 3], [2, 3]],
-		"standard": [[&"rifle_ammo", 34, 30, 60], [&"weapon_parts", 26, 3, 6], [&"small_medkit", 20, 1, 2],
+		"standard": [[&"rifle_ammo", 34, 18, 36], [&"weapon_parts", 26, 2, 4], [&"small_medkit", 20, 1, 2],
 			[&"shotgun_shells", 12, 8, 16], [&"pistol_ammo", 8, 20, 36]],
 		"elite": [],
 	},
@@ -72,11 +73,11 @@ static func roll(kind: int, elite: bool, rng: RandomNumberGenerator) -> Array:
 	if kind == Kind.SPECIAL:
 		elite = false
 		if rng.randf() < SPECIAL_M4_CHANCE:
-			out.append([&"m4", 1, {"ammo": rng.randi_range(8, 30)}])
+			out.append([&"m4", 1, {"ammo": rng.randi_range(6, 18)}])
 			have[&"m4"] = true
 		else:
 			var alt: Array = _pick(SPECIAL_ALTERNATIVES, 1, rng)
-			var extra := {"ammo": rng.randi_range(0, 3)} if alt[0] == &"shotgun" else {}
+			var extra := {"ammo": 2} if alt[0] == &"shotgun" else {}
 			out.append([alt[0], rng.randi_range(alt[2], alt[3]), extra])
 			have[alt[0]] = true
 	elif kind == Kind.SOLDIER:
@@ -84,7 +85,7 @@ static func roll(kind: int, elite: bool, rng: RandomNumberGenerator) -> Array:
 	if kind == Kind.WEAPON and rng.randf() < WEAPON_CHANCE[tier]:
 		var gun: StringName = _pick(GUNS, 1 + tier, rng)[0]
 		var w: WeaponData = Items.get_item(gun).weapon
-		out.append([gun, 1, {"ammo": rng.randi_range(0, w.mag_size / 2)}])
+		out.append([gun, 1, {"ammo": 2 if gun == &"shotgun" else rng.randi_range(0, w.mag_size / 2)}])
 		have[gun] = true
 		if rng.randf() < 0.75:     # usually with a handful of the right ammunition
 			out.append([w.ammo_item, rng.randi_range(w.mag_size / 2, w.mag_size + 6), {}])

@@ -26,13 +26,6 @@ def gunshot(seed, crack_hp=1800, boom_lp=260, boom_len=0.3, boom_amp=2.2, thump_
     return shot
 
 
-def pump(seed=120):
-    rnd = random.Random(seed)
-    back = mix(scrape(rnd, 0.11, 1800, 1.5, 0.5), metal_click(rnd, 0.05, (2100, 3500, 5200), 0.012, 1.0), at=[0, int(0.1 * SR)])
-    fwd = mix(scrape(rnd, 0.09, 2200, 1.5, 0.4), metal_click(rnd, 0.05, (2600, 4100, 6000), 0.01, 1.2), at=[0, int(0.08 * SR)])
-    return mix(back, fwd, at=[0, int(0.22 * SR)])
-
-
 def cylinder(seed=121):
     rnd = random.Random(seed)
     clicks = [metal_click(rnd, 0.03, (3000 + 200 * k, 5200, 7600), 0.006, 0.8) for k in range(3)]
@@ -55,6 +48,5 @@ if __name__ == "__main__":
         save("revolver_fire_%d" % k, gunshot(130 + k, crack_hp=2400, boom_lp=320, boom_len=0.22, boom_amp=1.6, thump_f=70, tail_len=0.7, crack_amp=1.5), -1.0)
         save("shotgun_fire_%d" % k, gunshot(140 + k, crack_hp=1200, boom_lp=200, boom_len=0.45, boom_amp=3.0, thump_f=44, tail_len=1.2, drive=2.2), -0.5)
         save("m4_fire_%d" % k, gunshot(150 + k, crack_hp=2200, boom_lp=300, boom_len=0.26, boom_amp=1.9, thump_f=58, tail_len=0.85), -1.0)
-    save("shotgun_pump", pump(), -3.0)
     save("revolver_cylinder", cylinder(), -6.0)
     save("military_box_open", box_open(), -3.0)

@@ -7,15 +7,23 @@ extends RefCounted
 
 const FP_SHADER := preload("res://shaders/fp_body.gdshader")
 const SHORTS := "Outfit_shorts"
+const BASIC_PACK := "res://assets/models/character/basic_cloth_outfit.glb"
+const BASIC_SHIRT := "Outfit_canvas_shirt"
+const BASIC_PANTS := "Outfit_canvas_pants"
+const BASIC_BOOTS := "Outfit_canvas_boots"
+const BASIC_WRAP := "Outfit_facewrap"
+const BASIC_PIECES := [BASIC_SHIRT, BASIC_PANTS, BASIC_BOOTS, BASIC_WRAP]
+static var _basic_assets := {}
 const PIECES := ["Outfit_shirt", "Outfit_jacket", "Outfit_pants", "Outfit_boots", "Outfit_helmet", "Outfit_vest",
-	"Outfit_gloves", SHORTS]
+	"Outfit_gloves", SHORTS, BASIC_SHIRT, BASIC_PANTS, BASIC_BOOTS, BASIC_WRAP]
 ## body mask channel hidden by each piece (R shirt, G jacket, B pants, A boots)
 const MASK := {
 	"Outfit_shirt": Vector4(1, 0, 0, 0), "Outfit_jacket": Vector4(0, 1, 0, 0),
 	"Outfit_pants": Vector4(0, 0, 1, 0), "Outfit_boots": Vector4(0, 0, 0, 1),
+	BASIC_SHIRT: Vector4(1, 0, 0, 0), BASIC_PANTS: Vector4(0, 0, 1, 0), BASIC_BOOTS: Vector4(0, 0, 0, 1),
 }
 ## clothes that carry their own mask (R = under the chest armour), hidden there while the armour is worn
-const UNDER_ARMOUR := ["Outfit_jacket", "Outfit_shirt"]
+const UNDER_ARMOUR := ["Outfit_jacket", "Outfit_shirt", BASIC_SHIRT]
 const ARMOUR := "Outfit_vest"
 ## Worn look: shared with the icon renders (tools/blender/make_survival_assets.py CLOTH_TINT).
 const TINTS := {"Outfit_shirt": Color(0.86, 0.8, 0.68), SHORTS: Color(0.36, 0.33, 0.27),
@@ -36,39 +44,71 @@ static func piece_of(mi: Node) -> String:
 ## Replace imported materials with the body shader (keeps the textures) and tag meshes.
 ## clip_mode: 0 full body, 2 first-person arms.
 static func prepare(root: Node, clip_mode: int, shadow: int) -> void:
-	for c in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := c as MeshInstance3D
-		mi.cast_shadow = shadow
-		var nm := String(mi.name).to_lower()
-		var piece := piece_of(mi)
-		mi.set_meta("piece", piece)
-		mi.set_meta("is_body", piece == "" and nm.contains("body"))
-		if clip_mode == 2:
-			for h in VIEW_HIDDEN:
-				if nm.contains(h):
-					mi.set_meta("never_show", true)
-					mi.visible = false
-		for s in mi.mesh.get_surface_count():
-			var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			var m := ShaderMaterial.new()
-			m.shader = FP_SHADER
-			m.set_shader_parameter("clip_mode", clip_mode)
-			if src:
-				m.set_shader_parameter("albedo_tex", src.albedo_texture)
-				m.set_shader_parameter("albedo_color", src.albedo_color * TINTS.get(piece, Color.WHITE))
-				if src.normal_enabled and src.normal_texture:
-					m.set_shader_parameter("normal_tex", src.normal_texture)
-					m.set_shader_parameter("has_normal", true)
-				if src.roughness_texture:      # skin: glTF metallicRoughness (roughness in G)
-					m.set_shader_parameter("roughness_tex", src.roughness_texture)
-					m.set_shader_parameter("has_rough", true)
-					m.set_shader_parameter("specular", 0.5)
-				m.set_shader_parameter("alpha_cut", src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)
-			if piece == SHORTS:
-				m.set_shader_parameter("roughness", 0.95)
-			m.set_shader_parameter("use_mask", mi.get_meta("is_body") or piece in UNDER_ARMOUR)
-			mi.set_surface_override_material(s, m)
+	root.set_meta("outfit_clip", clip_mode)
+	root.set_meta("outfit_shadow", shadow)
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		_prepare_mesh(mi, clip_mode, shadow)
 	apply(root, [])
+
+
+static func _prepare_mesh(mi: MeshInstance3D, clip_mode: int, shadow: int) -> void:
+	mi.cast_shadow = shadow
+	var nm := String(mi.name).to_lower()
+	var piece := piece_of(mi)
+	mi.set_meta("piece", piece)
+	mi.set_meta("is_body", piece == "" and nm.contains("body"))
+	if clip_mode == 2:
+		for h in VIEW_HIDDEN:
+			if nm.contains(h):
+				mi.set_meta("never_show", true)
+				mi.visible = false
+	for s in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
+		var m := ShaderMaterial.new()
+		m.shader = FP_SHADER
+		m.set_shader_parameter("clip_mode", clip_mode)
+		if src:
+			m.set_shader_parameter("albedo_tex", src.albedo_texture)
+			m.set_shader_parameter("albedo_color", src.albedo_color * TINTS.get(piece, Color.WHITE))
+			if src.normal_enabled and src.normal_texture:
+				m.set_shader_parameter("normal_tex", src.normal_texture)
+				m.set_shader_parameter("has_normal", true)
+			if src.roughness_texture:      # skin: glTF metallicRoughness (roughness in G)
+				m.set_shader_parameter("roughness_tex", src.roughness_texture)
+				m.set_shader_parameter("has_rough", true)
+				m.set_shader_parameter("specular", 0.31)
+				if mi.get_meta("is_body"):
+					m.set_shader_parameter("skin_finish", true)
+			m.set_shader_parameter("alpha_cut", src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)
+		if piece == SHORTS:
+			m.set_shader_parameter("roughness", 0.95)
+		m.set_shader_parameter("use_mask", mi.get_meta("is_body") or piece in UNDER_ARMOUR)
+		mi.set_surface_override_material(s, m)
+
+
+static func _attach_basic(root: Node, piece: String) -> void:
+	var clip_mode: int = root.get_meta("outfit_clip", 0)
+	if clip_mode == 2 and piece != BASIC_SHIRT:
+		return
+	var skeletons := root.find_children("*", "Skeleton3D", true, false)
+	if skeletons.is_empty():
+		return
+	var rig := skeletons[0] as Skeleton3D
+	if rig.has_node(NodePath(piece)):
+		return
+	if _basic_assets.is_empty():
+		var pack := (load(BASIC_PACK) as PackedScene).instantiate()
+		for source: MeshInstance3D in pack.find_children("*", "MeshInstance3D", true, false):
+			_basic_assets[String(source.name)] = [source.mesh, source.skin]
+		pack.free()
+	var asset: Array = _basic_assets[piece]
+	var mesh := MeshInstance3D.new()
+	mesh.name = piece
+	mesh.mesh = asset[0]
+	mesh.skin = asset[1]
+	mesh.skeleton = NodePath("..")
+	rig.add_child(mesh)
+	_prepare_mesh(mesh, clip_mode, root.get_meta("outfit_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_ON))
 
 
 ## Show the pieces for the worn item ids.
@@ -85,9 +125,13 @@ static func apply(root: Node, worn: Array) -> void:
 		mask += MASK.get(p, Vector4.ZERO)
 	var visible := meshes.duplicate()
 	if visible.has("Outfit_jacket"):
-		visible.erase("Outfit_shirt")     # tucked under the jacket, avoids clipping
-	if not visible.has("Outfit_pants"):
+		visible.erase("Outfit_shirt")
+		visible.erase(BASIC_SHIRT)
+	if not visible.has("Outfit_pants") and not visible.has(BASIC_PANTS):
 		visible[SHORTS] = true
+	for piece in BASIC_PIECES:
+		if visible.has(piece):
+			_attach_basic(root, piece)
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		if mi.get_meta("never_show", false):
@@ -112,7 +156,7 @@ static func apply(root: Node, worn: Array) -> void:
 					m.set_shader_parameter("hide_mask", mask)
 
 
-const HEAD_PARTS := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_helmet"]
+const HEAD_PARTS := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_helmet", "outfit_facewrap"]
 
 ## Hair / eyes / brows: keep their shadow but stop drawing them (camera about to enter the head).
 static func hide_head(root: Node) -> void:
@@ -124,6 +168,7 @@ static func hide_head(root: Node) -> void:
 
 
 static func set_clip(root: Node, clip_mode: int) -> void:
+	root.set_meta("outfit_clip", clip_mode)
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		for s in mi.get_surface_override_material_count():
@@ -133,5 +178,7 @@ static func set_clip(root: Node, clip_mode: int) -> void:
 
 
 static func set_shadow(root: Node, shadow: int) -> void:
+	if root.has_meta("outfit_shadow"):
+		root.set_meta("outfit_shadow", shadow)
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		(c as MeshInstance3D).cast_shadow = shadow

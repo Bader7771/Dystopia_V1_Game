@@ -3,8 +3,8 @@ extends Node3D
 ## Places a handful of supply crates at believable spots and fills them from a curated loot pool.
 ##   beach  - washed-up crates on the sand        forest - dumped between trees
 ##   camp   - beside the two abandoned camps      hill   - stashed next to boulders and cliffs
-## Every clothing piece is guaranteed in one of the four crates closest to the wake-up beach; the rest is random
-## (per-session seed), so no two crates hold the same things.
+## The closest crate holds the basic cloth set. The four closest crates each hold one classic clothing piece.
+## Other supplies are rolled from the session seed.
 ## Weapons: a spear and a bow with arrows are guaranteed in crates a short walk inland; the AK-47 is rare - one is
 ## guaranteed in the most remote crate (a hill stash or the far camp) with a partly loaded magazine and spare ammo,
 ## anything else comes from (low-weight) random rolls.
@@ -17,6 +17,7 @@ const POOL := [
 	[&"arrow", 8, 5, 12], [&"spear", 4, 1, 1], [&"bow", 3, 1, 1], [&"rifle_ammo", 2, 12, 30], [&"ak47", 1, 1, 1],
 ]
 const CLOTHING := [&"shirt", &"jacket", &"pants", &"boots"]
+const BASIC_CLOTH_SET := [&"cloth_facewrap", &"canvas_shirt", &"canvas_pants", &"canvas_boots"]
 
 var map: IslandMap
 var grid: SpatialGrid
@@ -169,6 +170,9 @@ func _fill_loot() -> void:
 				continue
 			have[e[0]] = true
 			c.inventory.add_item(e[0], rng.randi_range(e[2], e[3]), _extra(e[0]))
+	if not by_dist.is_empty():
+		for id in BASIC_CLOTH_SET:
+			(by_dist[0] as LootContainer).inventory.add_item(id, 1)
 	# guaranteed weapons
 	if by_dist.size() >= 3:
 		(by_dist[1] as LootContainer).inventory.add_item(&"spear", 1)

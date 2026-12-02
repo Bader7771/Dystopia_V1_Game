@@ -104,6 +104,8 @@ func add_item(id: StringName, qty: int, extra := {}) -> int:
 			slots[i] = {"id": id, "qty": take}
 			if data.max_stack == 1:
 				slots[i].merge(extra)
+				if id == &"shotgun":
+					slots[i].ammo = clampi(int(extra.get("ammo", 2)), 0, 2)
 			qty -= take
 			if qty == 0:
 				break

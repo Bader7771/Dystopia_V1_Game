@@ -26,6 +26,7 @@ var _since_shot := 9.0
 var _dry_clicked := false
 var _trigger_reset := true     ## semi-automatic weapons fire once per trigger pull
 var _draw_sound := false
+var _remote_shotgun_reload := false
 var _thrown := false
 var drive_viewmodel := true        ## autotest turns this off to pose the viewmodel directly
 
@@ -63,7 +64,11 @@ func slot() -> Variant:
 ## Rounds in the rifle's magazine (stored on the inventory slot, so it survives switching and moving the rifle).
 func loaded() -> int:
 	var s = slot()
-	return int(s.get("ammo", 0)) if s != null else 0
+	if s == null:
+		return 0
+	if s.id == &"shotgun":
+		return clampi(int(s.get("ammo", 2)), 0, Items.get_item(&"shotgun").weapon.mag_size)
+	return int(s.get("ammo", 0))
 
 
 func reserve() -> int:
@@ -74,7 +79,7 @@ func reserve() -> int:
 # ================================================================ input
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not Game.is_playing():
+	if not Game.is_playing() or not player.is_multiplayer_authority():
 		return
 	if event.is_action_pressed("reload"):
 		reload()
@@ -85,6 +90,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_cooldown -= delta
 	_since_shot += delta
+	if not player.is_multiplayer_authority():
+		return
 	_heat = move_toward(_heat, 0.0, delta * 0.08)
 	var playing := Game.is_playing()
 	var w := weapon()
@@ -125,7 +132,7 @@ func _process(delta: float) -> void:
 				elif vm.throw_ready < 0.05:
 					vm.play("attack")
 		WeaponData.Kind.FIREARM:
-			if lmb and not reloading and _cooldown <= 0.0 and (w.automatic or _trigger_reset):
+			if lmb and not reloading and vm.clip_name != "reload" and _cooldown <= 0.0 and (w.automatic or _trigger_reset):
 				_trigger_reset = false
 				_fire_rifle(w)
 
@@ -151,6 +158,15 @@ func reload() -> bool:
 	if not vm.play("reload"):
 		return false
 	reloading = true
+	if held_id() == &"shotgun":
+		vm.shotgun_spent = int(slot().get("spent_chambers", 0))
+		vm.shotgun_reload_count = mini(w.mag_size - loaded(), reserve())
+		vm.shotgun_reload_first = 1 if loaded() == 0 and vm.shotgun_reload_count == 1 else 0
+		if not multiplayer.is_server():
+			if rpc_id(1, "_request_shotgun_reload", interaction.active_slot) != OK:
+				vm.cancel_clip()
+				reloading = false
+				return false
 	return true
 
 
@@ -169,12 +185,15 @@ func _on_clip_event(nm: String) -> void:
 			Sfx.play("ak_mag_in", -3.0)
 		"bolt":
 			Sfx.play("ak_bolt", -3.0)
-		"cylinder":    # revolver: swing the cylinder out / in
+		"cylinder_open", "cylinder_close":
 			Sfx.play("revolver_cylinder", -3.0)
-		"shell":       # shotgun: thumb a shell into the tube
-			Sfx.play("ak_mag_in", -9.0, 0.15)
-		"pump":
-			Sfx.play("shotgun_pump", -3.0)
+		"shell":
+			Sfx.play("ak_mag_in", -10.0, 0.11)
+		"break_open", "break_close":
+			Sfx.play("ak_bolt", -9.0, 0.08)
+		"extract":
+			if vm.shotgun_spent != 0:
+				Sfx.play("shell_casing", -8.0, 0.08)
 		"reloaded":
 			_finish_reload(w)
 		"handle":   # inspection: hands shifting on the rifle
@@ -216,17 +235,27 @@ func _melee_hit(w: WeaponData) -> void:
 
 # ================================================================ rifle
 
-func _fire_rifle(w: WeaponData) -> void:
+func _fire_rifle(w: WeaponData, remote_owner := 0) -> void:
+	var double_barrel := held_id() == &"shotgun"
+	if double_barrel and not multiplayer.is_server():
+		rpc_id(1, "_request_shotgun_fire", interaction.active_slot)
+		return
 	var s = slot()
 	if s == null:
 		return
 	if loaded() <= 0:
+		if remote_owner != 0:
+			_send_shotgun_state(remote_owner, interaction.active_slot)
+			return
 		if not _dry_clicked:
 			_dry_clicked = true
 			Sfx.play("ak_dry", -2.0)
 			if reserve() > 0:
 				Game.toast("Press R to reload", null, Game.Note.INFO)
 		return
+	var barrel := (0 if loaded() == w.mag_size else 1) if double_barrel else -1
+	if double_barrel:
+		s["spent_chambers"] = int(s.get("spent_chambers", 0)) | (1 << barrel)
 	s["ammo"] = loaded() - 1
 	_cooldown = w.fire_interval
 	_since_shot = 0.0
@@ -262,8 +291,20 @@ func _fire_rifle(w: WeaponData) -> void:
 		Sfx.play_at("hit_flesh", hit.position, 0.0)
 	if not dmg_by.is_empty():
 		hit_confirmed.emit(killed_any)
-	vm.muzzle_flash()
-	vm.kick(0.03 * (1.0 - vm.aim * 0.5), 2.6 * (1.0 - vm.aim * 0.4), randf_range(-0.9, 0.9))
+	_alert(w.noise_radius)
+	if remote_owner != 0:
+		Sfx.play_at(w.fire_sound, player.head.global_position, -1.0, 0.04)
+		_send_shotgun_state(remote_owner, interaction.active_slot, barrel)
+		return
+	_present_shot(w, barrel)
+
+
+func _present_shot(w: WeaponData, barrel: int) -> void:
+	vm.muzzle_flash(barrel)
+	var yaw := randf_range(-0.9, 0.9)
+	if barrel >= 0:
+		yaw += -0.45 if barrel == 0 else 0.45
+	vm.kick(0.03 * (1.0 - vm.aim * 0.5), 2.6 * (1.0 - vm.aim * 0.4), yaw)
 	var climb := w.recoil_climb * (0.7 if vm.aim > 0.5 else 1.0)
 	player.head.look(randf_range(-w.recoil_yaw, w.recoil_yaw), climb)
 	_recoil_debt += climb * 0.75
@@ -272,9 +313,8 @@ func _fire_rifle(w: WeaponData) -> void:
 	if w.cycle_sound != "":
 		var cyc := w.cycle_sound
 		get_tree().create_timer(0.32, false).timeout.connect(func(): Sfx.play(cyc, -3.0))
-	if held_id() != &"revolver":   # revolvers keep their empties in the cylinder
+	if barrel < 0 and held_id() != &"revolver":
 		get_tree().create_timer(0.45 if w.cycle_sound == "" else 0.5, false).timeout.connect(func(): Sfx.play_at("shell_casing", drop, -10.0, 0.1))
-	_alert(w.noise_radius)
 	ammo_changed.emit()
 	fired.emit()
 
@@ -306,14 +346,93 @@ func _surface_impact(hit: Dictionary, dir: Vector3) -> void:
 
 
 func _finish_reload(w: WeaponData) -> void:
+	if held_id() == &"shotgun" and not multiplayer.is_server():
+		return
 	reloading = false
+	_add_loaded_ammo(w)
+
+
+func _add_loaded_ammo(w: WeaponData) -> int:
 	var s = slot()
 	if w == null or s == null or w.kind != WeaponData.Kind.FIREARM:
-		return
+		return 0
 	var need := w.mag_size - loaded()
 	var got := interaction.inventory.remove_item(w.ammo_item, mini(need, reserve()))
 	s["ammo"] = loaded() + got
+	if s.id == &"shotgun":
+		s.erase("spent_chambers")
 	ammo_changed.emit()
+	return got
+
+
+# ================================================================ host-authoritative shotgun
+
+func _shotgun_owner() -> int:
+	var peer := multiplayer.get_remote_sender_id()
+	return peer if multiplayer.is_server() and peer > 1 and peer == player.get_multiplayer_authority() else 0
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_shotgun_fire(index: int) -> void:
+	var peer := _shotgun_owner()
+	if peer == 0:
+		return
+	if index != interaction.active_slot or held_id() != &"shotgun" or player.stats.dead \
+			or _remote_shotgun_reload or _cooldown > 0.0:
+		_send_shotgun_state(peer, index)
+		return
+	_fire_rifle(weapon(), peer)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_shotgun_reload(index: int) -> void:
+	var peer := _shotgun_owner()
+	if peer == 0:
+		return
+	if _remote_shotgun_reload:
+		return
+	var w := weapon()
+	if index != interaction.active_slot or held_id() != &"shotgun" or player.stats.dead \
+			or loaded() >= w.mag_size or reserve() <= 0:
+		_send_shotgun_state(peer, index)
+		return
+	var chambered = slot()
+	_remote_shotgun_reload = true
+	await get_tree().create_timer(1.82, false, true).timeout
+	_remote_shotgun_reload = false
+	var used := 0
+	if not player.stats.dead and is_same(chambered, slot()):
+		used = _add_loaded_ammo(w)
+	_send_shotgun_state(peer, index, -1, used)
+
+
+func _send_shotgun_state(peer: int, index: int, barrel := -1, used := 0) -> void:
+	var valid := interaction.active_slot == index and held_id() == &"shotgun" and slot() != null
+	var spent := int(slot().get("spent_chambers", 0)) if valid else 0
+	_receive_shotgun_state.rpc_id(peer, index, loaded() if valid else -1, spent, barrel, used)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _receive_shotgun_state(index: int, ammo: int, spent: int, barrel: int, used: int) -> void:
+	if multiplayer.is_server() or multiplayer.get_remote_sender_id() != 1 or index < 0 or index >= Inventory.HOTBAR_SIZE:
+		return
+	var active := index == interaction.active_slot
+	if active:
+		reloading = false
+	var s = interaction.inventory.get_slot(index)
+	if s == null or s.id != &"shotgun" or ammo < 0:
+		return
+	var w: WeaponData = Items.get_item(&"shotgun").weapon
+	if used > 0:
+		interaction.inventory.remove_item(w.ammo_item, used)
+	s["ammo"] = ammo
+	s["spent_chambers"] = spent
+	if barrel >= 0 and active and vm.item_id == &"shotgun":
+		_cooldown = w.fire_interval
+		_since_shot = 0.0
+		_present_shot(w, barrel)
+	else:
+		ammo_changed.emit()
 
 
 # ================================================================ bow

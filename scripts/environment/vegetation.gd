@@ -3,6 +3,8 @@ extends Node3D
 ## Scatters trees, grass, ferns and saplings over the island using chunked MultiMeshes.
 
 const TREE_CHUNK := 64.0
+const TREE_CARD_DISTANCE := 86.0
+const TREE_VISIBILITY := 460.0
 const GRASS_CHUNK := 32.0
 const TREE_CELL := 5.2
 const GRASS_CELL := 0.62
@@ -165,10 +167,26 @@ func _scatter_trees() -> void:
 				"index": buckets[key].xf.size() - 1, "shape": cs, "mmi": null}
 			buckets[key].records.append(rec)
 			tree_records.append(rec)
+	var foliage := "res://assets/textures/foliage/"
+	var cards := [
+		_card_mesh(foliage + "fir_side_albedo.png", foliage + "fir_side_normal.png", 1.0, 1.0),
+		_card_mesh(foliage + "pine_side_albedo.png", foliage + "pine_side_normal.png", 1.0, 1.0),
+	]
 	for key in buckets:
-		var mmi := _make_multimesh("Trees_" + key, buckets[key].mesh, buckets[key].xf, 0.0, 460.0, true)
-		for rec in buckets[key].records:
+		var bucket: Dictionary = buckets[key]
+		var size: Vector3 = (bucket.mesh as Mesh).get_aabb().size
+		var card_scale := Vector3(maxf(size.x, size.z) * 0.92, size.y, maxf(size.x, size.z) * 0.92)
+		var card_xfs: Array = []
+		for xf: Transform3D in bucket.xf:
+			card_xfs.append(xf.scaled_local(card_scale))
+		var mmi := _make_multimesh("Trees_" + key, bucket.mesh, bucket.xf, 0.0, TREE_CARD_DISTANCE, true)
+		var lod := _make_multimesh("TreeCards_" + key, cards[int(key.begins_with("p"))],
+			card_xfs, TREE_CARD_DISTANCE, TREE_VISIBILITY, false)
+		mmi.visibility_range_end_margin = 0.0
+		for rec in bucket.records:
 			rec.mmi = mmi
+			rec.lod = lod
+			rec.lod_scale = card_scale
 
 
 func _make_multimesh(nm: String, mesh: Mesh, xfs: Array, vis_begin: float, vis_end: float, shadows: bool, custom: Array = []) -> MultiMeshInstance3D:

@@ -17,10 +17,11 @@ const MODEL := "res://assets/models/character/survivor.glb"
 const VM_SHADER := preload("res://shaders/viewmodel.gdshader")
 const FLASH_SHADER := preload("res://shaders/viewmodel_flash.gdshader")
 const ARMS_OFFSET := Vector3(0.0, -1.62, 0.07)   ## skeleton origin relative to the camera
-const LOWER_TIME := 0.2
-const RAISE_TIME := 0.32
+const LOWER_TIME := 0.17
+const RAISE_TIME := 0.27
 const BASE_FOV := 60.0
 const ADS_FOV := 50.0
+const AK_BOLT_CYCLE := 0.083
 
 var arms: Node3D
 var skel: Skeleton3D
@@ -39,6 +40,7 @@ var clip_name := ""
 var clip_t := 0.0
 var _clip := {}
 var _fired := {}
+var _event_index := 0
 var aim := 0.0
 var aim_want := false
 var throw_ready := 0.0
@@ -52,8 +54,14 @@ var _carry := [Vector3.ZERO, Vector3.ZERO]   ## pose of an interrupted clip, eas
 var can_nock := true                 ## set by the weapon logic: arrows available?
 var _nock_t := -1.0
 var _string_snap := 0.0
-var _pump_off := 0.0                 ## shotgun: pump slide offset (item space, +Z = back)
-var _shot_t := 9.0                   ## seconds since the last shot (shotgun pump cycle)
+var shotgun_spent := 0
+var shotgun_reload_count := 0
+var shotgun_reload_first := 0
+var _shotgun_load_beats := 0
+var _loose_shell: MeshInstance3D
+var _muzzle_part := "Muzzle"
+var _ak_bolt_left := 0.0
+var _shotgun_roll := 0.0
 var _cyl_angle := 0.0                ## revolver cylinder rotation
 var _cyl_target := 0.0
 var mag_state := 0                   ## rifle reload: 0 seated, 1 in hand (old), 2 gone, 3 in hand (new)
@@ -66,7 +74,7 @@ var _kick := Vector3.ZERO            ## recoil: x = push back (m), y = pitch up 
 var _kick_v := Vector3.ZERO
 var _sway := Vector2.ZERO
 var _rig_off := Vector3.ZERO
-var _left_w := 0.0                   ## how much the left hand is on the item
+var _landing := 0.0
 var _flash: MeshInstance3D
 var _flash_light: OmniLight3D
 var _flash_t := 0.0
@@ -77,6 +85,7 @@ var attack_progress := 0.0           ## 0..1 while a strike clip plays (drives t
 
 func setup(player: PlayerController) -> void:
 	_player = player
+	_player.landed.connect(_landed)
 	name = "ViewModel"
 	var scene: PackedScene = load(MODEL)
 	arms = scene.instantiate() as Node3D
@@ -101,8 +110,12 @@ func setup(player: PlayerController) -> void:
 
 ## Show item `id` (or nothing for &""): lowers the current item, swaps, raises the new one.
 func set_item(id: StringName) -> void:
+	if id == wanted_id:
+		return
 	wanted_id = id
-	if id == item_id and not _lowering:
+	if id == item_id:
+		_lowering = false
+		switched.emit(item_id)
 		return
 	if item_id == &"":
 		_swap()
@@ -131,6 +144,7 @@ func play(nm: String) -> bool:
 	_clip = profile.clips[nm]
 	clip_t = 0.0
 	_fired = {}
+	_event_index = 0
 	return true
 
 
@@ -140,16 +154,24 @@ func clip_length(nm: String) -> float:
 
 ## Recoil kick: push back (m), muzzle climb (deg), random yaw (deg).
 func kick(back: float, climb: float, yaw: float) -> void:
-	_kick_v += Vector3(back * 30.0, climb * 30.0, yaw * 30.0)
+	var scale: Vector3 = profile.get("recoil_view", Vector3.ONE)
+	_kick_v += Vector3(back, climb, yaw) * scale * 30.0
 
 
-func muzzle_flash() -> void:
+func muzzle_flash(barrel := -1) -> void:
+	_muzzle_part = "MuzzleL" if barrel == 0 else ("MuzzleR" if barrel == 1 else "Muzzle")
+	_shotgun_roll = float(barrel * 2 - 1) if barrel >= 0 else 0.0
+	if item_id == &"ak47":
+		_ak_bolt_left = AK_BOLT_CYCLE
+	elif item_id == &"revolver":
+		_cyl_target += TAU / 6.0
 	_flash_t = 0.05
 	if _flash:
 		_flash.rotation.z = randf() * TAU
 		var s := randf_range(0.85, 1.25)
 		_flash.scale = Vector3(s, s, s)
-	_eject_casing()
+	if barrel < 0 and item_id != &"revolver":
+		_eject_casing()
 
 
 ## Bow: arrow leaves the string.
@@ -169,6 +191,7 @@ func cancel_clip() -> void:
 	clip_name = ""
 	_clip = {}
 	attack_progress = 0.0
+	mag_state = 0
 
 
 func add_look_sway(rel: Vector2) -> void:
@@ -196,8 +219,19 @@ func nocked_arrow_world() -> Array:
 	return [apparent_world(a.global_transform * Vector3(0, 0, -0.76)), apparent_world(a.global_position)]
 
 
+func body_weapon_motion() -> float:
+	var handling := 0.0
+	if clip_name == "reload":
+		handling = sin(clampf(clip_t / float(_clip.len), 0.0, 1.0) * PI) * 0.5
+	return clampf(_kick.y * 0.2 + handling + draw * 0.33, 0.0, 1.0)
+
+
+func _landed(speed: float) -> void:
+	_landing = clampf((speed - 1.0) / 8.0, 0.0, 1.0)
+
+
 func muzzle_global() -> Vector3:
-	var m: Node3D = parts.get("Muzzle")
+	var m: Node3D = parts.get(_muzzle_part)
 	return m.global_position if m else global_position
 
 
@@ -211,6 +245,9 @@ func _cancel_actions() -> void:
 
 
 func _swap() -> void:
+	if _loose_shell:
+		_loose_shell.queue_free()
+		_loose_shell = null
 	if item:
 		item.queue_free()
 		item = null
@@ -225,7 +262,20 @@ func _swap() -> void:
 	draw = 0.0
 	throw_ready = 0.0
 	mag_state = 0
-	_left_w = 0.0
+	_muzzle_part = "Muzzle"
+	_ak_bolt_left = 0.0
+	_shotgun_roll = 0.0
+	shotgun_spent = 0
+	shotgun_reload_count = 0
+	_shotgun_load_beats = 0
+	_cyl_angle = 0.0
+	_cyl_target = 0.0
+	_kick = Vector3.ZERO
+	_kick_v = Vector3.ZERO
+	_carry = [Vector3.ZERO, Vector3.ZERO]
+	_flash_t = 0.0
+	_flash.hide()
+	_flash_light.light_energy = 0.0
 	profile = {}
 	if item_id == &"":
 		switched.emit(item_id)
@@ -247,6 +297,10 @@ func _swap() -> void:
 		item.add_child(flame)
 	elif item_id == &"bow":
 		_setup_bow()
+	elif item_id == &"shotgun":
+		_loose_shell = _build_casing(true)
+		_loose_shell.hide()
+		add_child(_loose_shell)
 	elif _mag_rifle():
 		var m: Node3D = parts.get("Magazine")
 		if m:
@@ -258,12 +312,12 @@ func _swap() -> void:
 	switched.emit(item_id)
 
 
-## Swap the imported materials for the viewmodel shader (keeps textures and values).
 ## Magazine-fed rifles share the mag-swap reload choreography.
 func _mag_rifle() -> bool:
 	return item_id == &"ak47" or item_id == &"m4"
 
 
+## Swap the imported materials for the viewmodel shader, preserving the source textures.
 static func convert_materials(root: Node) -> void:
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
@@ -312,20 +366,39 @@ func _process(delta: float) -> void:
 	var other := "l" if anchor == "r" else "r"
 	# anchor hand -> item follows the hand
 	rig.solve_arm(anchor, item_skel * grips[anchor], profile.poles.get(anchor, Vector3.DOWN))
-	var actual := rig.palm_xf(anchor) * (grips[anchor] as Transform3D).affine_inverse()
-	item_root.global_transform = skel.global_transform * actual
-	_animate_parts(delta)
-	# second hand
-	var target = _other_hand_target(other, actual, to_skel)
+	var anchor_grip: Transform3D = grips[anchor]
+	var inverse_grip := anchor_grip.affine_inverse()
+	var actual := rig.palm_xf(anchor) * inverse_grip
+	_update_part_offsets(delta)
+	var target = support_target(other, actual, to_skel)
 	if target == null:
 		rig.rest_arm(other, 0.0)
 	else:
-		rig.solve_arm(other, target, profile.poles.get(other, Vector3.DOWN))
-		if _mag_rifle() and (mag_state == 1 or mag_state == 3):
-			_attach_mag_to_hand()
-	rig.curl(anchor, profile.curls.get(anchor, [0.8, 0.9, 0.9, 0.9, 0.9]))
+		var other_pole: Vector3 = profile.poles.get(other, Vector3.DOWN)
+		rig.solve_arm(other, target, other_pole)
+		# Share small reach errors between both arms while keeping the primary grip attached.
+		if grips.has(other) and aim < 0.85 and clip_name != "reload":
+			var error: Vector3 = rig.palm_xf(other).origin - target.origin
+			if error.length_squared() > 0.000016:
+				item_skel.origin += error.limit_length(0.075) * (1.0 - aim)
+				rig.solve_arm(anchor, item_skel * anchor_grip, profile.poles.get(anchor, Vector3.DOWN))
+				actual = rig.palm_xf(anchor) * inverse_grip
+				target = support_target(other, actual, to_skel)
+				rig.solve_arm(other, target, other_pole)
+	item_root.global_transform = skel.global_transform * actual
+	_animate_parts(delta)
+	_ak_bolt_left = move_toward(_ak_bolt_left, 0.0, delta)
+	if _loose_shell:
+		_pose_loading_shell()
+	if _mag_rifle() and (mag_state == 1 or mag_state == 3):
+		_attach_mag_to_hand()
+	var curl: Array = profile.curls.get(anchor, [0.8, 0.9, 0.9, 0.9, 0.9])
+	if profile.has("ads") and clip_name != "reload":
+		curl = curl.duplicate()
+		curl[1] = lerpf(curl[1], 0.59, clampf(aim * 0.3 + _kick.y * 0.35, 0.0, 1.0))
+	rig.curl(anchor, curl)
 	if target != null:
-		rig.curl(other, _other_curl(other))
+		rig.curl(other, support_curl(other))
 	_update_flash(delta)
 	_update_casings(delta)
 
@@ -339,12 +412,14 @@ func _update_state(delta: float) -> void:
 	elif item_id != &"":
 		raise = move_toward(raise, 1.0, delta / RAISE_TIME)
 	# locomotion
-	var speed := _player.horizontal_speed() if _player.is_on_floor() else 0.0
-	_move = lerpf(_move, clampf(speed / _player.walk_speed, 0.0, 1.6), delta * 8.0)
+	var v := _player.get_real_velocity()
+	var speed := Vector2(v.x, v.z).length() if _player.is_on_floor() else 0.0
+	_move = lerpf(_move, clampf(speed / _player.walk_speed, 0.0, 1.6), 1.0 - exp(-delta * 8.0))
 	var sprinting := _player.is_sprinting and speed > _player.walk_speed + 0.4 and clip_name == "" and draw < 0.05
 	_sprint = lerpf(_sprint, 1.0 if sprinting else 0.0, delta * 7.0)
 	_crouch = lerpf(_crouch, 1.0 if _player.is_crouching else 0.0, delta * 6.0)
-	_phase += delta * speed * 1.9
+	_phase = (_player.get_node("Body") as PlayerBody).animator.phase
+	_landing = move_toward(_landing, 0.0, delta * 3.8)
 	aim = move_toward(aim, 1.0 if (aim_want and profile.has("ads")) else 0.0, delta / 0.18)
 	throw_ready = move_toward(throw_ready, 1.0 if (throw_want and profile.has("throw")) else 0.0, delta / 0.25)
 	if draw_want and arrow_nocked:
@@ -365,26 +440,43 @@ func _update_state(delta: float) -> void:
 	# clip time + events
 	if clip_name != "":
 		clip_t += delta
-		for e in _clip.get("events", []):
-			if clip_t >= e[0] and not _fired.has(e[1]):
-				_fired[e[1]] = true
-				_on_clip_event(e[1])
-				clip_event.emit(e[1])
+		var events: Array = _clip.get("events", [])
+		while _event_index < events.size() and clip_t >= events[_event_index][0]:
+			var event_name: String = events[_event_index][1]
+			_event_index += 1
+			if item_id == &"shotgun" and event_name == "shell":
+				if _shotgun_load_beats >= shotgun_reload_count:
+					continue
+				_shotgun_load_beats += 1
+			_fired[event_name] = true
+			_on_clip_event(event_name)
+			clip_event.emit(event_name)
+			if clip_name == "":
+				break
+		if clip_name == "":
+			return
 		var L: float = _clip.len
 		attack_progress = clampf(clip_t / L, 0.0, 1.0) if clip_name == "attack" else 0.0
 		if clip_t >= L:
 			cancel_clip()
 	# recoil spring (critically damped toward zero)
 	var acc := -_kick * 180.0 - _kick_v * 22.0
-	_kick_v += acc * delta
-	_kick += _kick_v * delta
-	_sway = _sway.lerp(Vector2.ZERO, delta * 7.0)
-	_rig_off = _rig_off.lerp(profile.get("rig_offset", Vector3.ZERO), delta * 8.0)
+	var spring_step := minf(delta, 1.0 / 30.0)
+	_kick_v += acc * spring_step
+	_kick += _kick_v * spring_step
+	_sway *= exp(-delta * 7.0)
+	_rig_off = _rig_off.lerp(profile.get("rig_offset", Vector3.ZERO), 1.0 - exp(-delta * 8.0))
 	arms.position = ARMS_OFFSET + _rig_off
 
 
 func _on_clip_event(nm: String) -> void:
 	match nm:
+		"break_open":
+			_shotgun_load_beats = 0
+		"extract":
+			for i in 2:
+				if shotgun_spent & (1 << i):
+					_eject_casing(parts.get("ChamberL" if i == 0 else "ChamberR"), true)
 		"mag_out":
 			mag_state = 1
 		"mag_in":
@@ -412,12 +504,17 @@ func _item_pose(delta: float) -> Transform3D:
 	rot += spr[1] * sw
 	# walk / run bob (figure eight), breathing, crouch tuck
 	var still := 1.0 - aim * 0.85
-	var m := _move * still
+	var m := _move * still * lerpf(1.0, 0.42, _crouch)
+	if clip_name != "":
+		m *= 0.32
 	pos += Vector3(sin(_phase) * 0.011, -absf(cos(_phase)) * 0.012, 0.0) * m * (1.0 + _sprint * 0.8)
 	rot += Vector3(-absf(cos(_phase)) * 1.2, sin(_phase) * 1.4, sin(_phase) * 1.0) * m
 	pos.y += sin(_t * 1.7) * 0.0025 * still
 	rot.x += sin(_t * 1.7 + 0.6) * 0.35 * still
-	pos += Vector3(-0.01, 0.015, 0.0) * _crouch
+	pos += Vector3(-0.008, 0.009, 0.012) * _crouch
+	var settle := sin(PI * _landing) * sqrt(_landing)
+	pos.y -= settle * 0.028 * still
+	rot.x -= settle * 4.5 * still
 	# bow: holding at full draw slowly gets shaky
 	if draw > 0.0:
 		var shake := clampf((draw_time - 2.5) / 3.0, 0.0, 1.0)
@@ -436,6 +533,7 @@ func _item_pose(delta: float) -> Transform3D:
 	pos.z += _kick.x
 	rot.x += _kick.y
 	rot.y += _kick.z
+	rot.z += _shotgun_roll * absf(_kick.y) * 0.55
 	# mouse sway
 	pos += Vector3(-_sway.x, _sway.y, 0.0) * 0.6
 	rot += Vector3(_sway.y * 60.0, -_sway.x * 60.0, -_sway.x * 40.0)
@@ -444,7 +542,14 @@ func _item_pose(delta: float) -> Transform3D:
 	pos += Vector3(0.02, -0.3, 0.08) * lo
 	rot += Vector3(-45.0, 8.0, 15.0) * lo
 	var r := Basis.from_euler(rot * (PI / 180.0), EULER_ORDER_YXZ)
-	return Transform3D(r * xf.basis, xf.origin + pos)
+	xf = Transform3D(r * xf.basis, xf.origin + pos)
+	if clip_name == "attack" and profile.has("contact"):
+		var contact_weight := 1.0 - smoothstep(0.0, 0.115, absf(clip_t - float(profile.contact[0])))
+		var tip: Vector3 = xf * profile.contact[1]
+		# Aim the visible head of the tool at the same screen point as the gathering ray.
+		var correction := Vector3(-tip.x, -tip.y, 0.0).limit_length(0.34)
+		xf.origin += correction * contact_weight
+	return xf
 
 
 func _ease(x: float) -> float:
@@ -475,14 +580,41 @@ static func _cr(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u: float) ->
 
 # ================================================================ second hand
 
-func _other_hand_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
+func support_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
 	var grips: Dictionary = profile.grips
 	match item_id:
 		&"ak47", &"m4":
 			return _rifle_left(item_skel)
 		&"shotgun":
 			var g: Transform3D = grips.l
-			g.origin.z += _pump_off
+			var action: Node3D = parts.get("BreakAction")
+			if action and clip_name == "reload":
+				var hinge := action.position
+				var bend := Basis(Vector3.RIGHT, action.rotation.x)
+				g = Transform3D(bend, hinge - bend * hinge) * g
+				var feed := smoothstep(0.48, 0.76, clip_t) * (1.0 - smoothstep(1.38, 1.68, clip_t))
+				var load_grip: Transform3D = grips.l_load
+				var chamber := smoothstep(1.05, 1.25, clip_t) if shotgun_reload_count == 2 else float(shotgun_reload_first)
+				var left: Node3D = parts.ChamberL
+				var right: Node3D = parts.ChamberR
+				load_grip.origin = action.transform * left.position.lerp(right.position, chamber)
+				var cycle := maxf(0.0, maxf(1.0 - absf(clip_t - 0.97) / 0.14,
+					1.0 - absf(clip_t - 1.31) / 0.14) if shotgun_reload_count == 2 else 1.0 - absf(clip_t - 0.97) / 0.14)
+				load_grip.origin += Vector3(-0.047, -0.012, 0.026 + 0.069 * (1.0 - cycle))
+				g = g.interpolate_with(load_grip, feed)
+			return item_skel * g
+		&"revolver":
+			var g: Transform3D = grips.l
+			if clip_name == "reload":
+				var loading := smoothstep(0.07, 0.32, clip_t) * (1.0 - smoothstep(1.78, 2.12, clip_t))
+				var load_grip: Transform3D = grips.l_load
+				load_grip.origin.y -= 0.055 * sin(PI * smoothstep(0.44, 0.78, clip_t))
+				load_grip.origin.z += 0.075 * sin(PI * smoothstep(0.82, 1.65, clip_t))
+				g = g.interpolate_with(load_grip, loading)
+			return item_skel * g
+		&"stone_pickaxe":
+			var g: Transform3D = grips.l
+			g.origin.y += 0.075 * sin(PI * smoothstep(0.0, 0.44, clip_t)) if clip_name == "attack" else 0.0
 			return item_skel * g
 		&"bow":
 			return _bow_right(item_skel, to_skel)
@@ -506,9 +638,11 @@ func _other_hand_target(side: String, item_skel: Transform3D, to_skel: Transform
 	return null
 
 
-func _other_curl(side: String) -> Array:
+func support_curl(side: String) -> Array:
 	if _mag_rifle() and (mag_state == 2 or clip_name == "reload" and _fired.has("mag_in") and not _fired.has("reloaded")):
 		return [0.6, 0.55, 0.6, 0.65, 0.7]
+	if clip_name == "reload" and item_id in [&"shotgun", &"revolver"]:
+		return [0.72, 0.38, 0.52, 0.66, 0.71]
 	return profile.curls.get(side, [0.6, 0.7, 0.75, 0.8, 0.85])
 
 
@@ -526,24 +660,22 @@ func _rifle_left(item_skel: Transform3D):
 	var grips: Dictionary = profile.grips
 	if clip_name != "reload":
 		return item_skel * grips.l
-	var t := clip_t
+	var keys: Array = _clip.get("hand_keys", RELOAD_L)
 	var i := 0
-	while i < RELOAD_L.size() - 2 and t > RELOAD_L[i + 1][0]:
+	while i < keys.size() - 2 and clip_t > keys[i + 1][0]:
 		i += 1
-	var a: Array = RELOAD_L[i]
-	var b: Array = RELOAD_L[i + 1]
-	var u := _ease(clampf((t - a[0]) / maxf(0.001, b[0] - a[0]), 0.0, 1.0))
-	var ta: Transform3D = item_skel * grips[a[1]]
-	ta.origin += item_skel.basis * a[2]
-	var tb: Transform3D = item_skel * grips[b[1]]
-	tb.origin += item_skel.basis * b[2]
-	# magazine leaves the view between the two far keys
-	if t > 0.85 and t < 1.05:
-		if mag_state == 1:
-			mag_state = 2
-		if t > 0.98 and mag_state == 2:
-			mag_state = 3
-	return ta.interpolate_with(tb, u)
+	var a: Array = keys[i]
+	var b: Array = keys[i + 1]
+	var u := _ease(clampf((clip_t - a[0]) / maxf(0.001, b[0] - a[0]), 0.0, 1.0))
+	return item_skel * _reload_grip(grips, a).interpolate_with(_reload_grip(grips, b), u)
+
+
+func _reload_grip(grips: Dictionary, key: Array) -> Transform3D:
+	var frame: Transform3D = grips[key[1]]
+	frame.origin += key[2]
+	if key.size() > 3:
+		frame.basis = Basis(Vector3.RIGHT, key[3]) * frame.basis
+	return frame
 
 
 func _attach_mag_to_hand() -> void:
@@ -598,7 +730,7 @@ func _nock_point() -> Vector3:
 func _bow_right(item_skel: Transform3D, to_skel: Transform3D):
 	var nock := _nock_point()
 	# hook grip on the string: palm right of and behind the string, fingers forward around it
-	var g := HoldProfiles.grip(nock + Vector3(0.0, -0.012, 0.055), Vector3.UP, Vector3(-1, 0, 0.25), 0.02)
+	var g := HoldProfiles.grip(nock + Vector3(0.0, -0.007, 0.031), Vector3(0, 0.98, -0.16), Vector3(-1, 0.12, -0.15), 0.018)
 	var t: Transform3D = item_skel * g
 	if not arrow_nocked:
 		# fetch the next arrow: dip out of view and come back
@@ -610,7 +742,26 @@ func _bow_right(item_skel: Transform3D, to_skel: Transform3D):
 	return t
 
 
-func _animate_parts(_delta: float) -> void:
+func _update_part_offsets(_delta: float) -> void:
+	if item_id == &"shotgun":
+		var action: Node3D = parts.get("BreakAction")
+		if action:
+			var opened := smoothstep(0.18, 0.46, clip_t) * (1.0 - smoothstep(1.46, 1.76, clip_t)) if clip_name == "reload" else 0.0
+			action.rotation.x = -0.64 * opened
+	elif _mag_rifle() and clip_name == "reload" and _fired.has("mag_out") and not _fired.has("mag_in"):
+		mag_state = 1 if clip_t < 0.85 else (2 if clip_t < 1.0 else 3)
+
+
+func _pose_loading_shell() -> void:
+	var first := clip_t >= 0.75 and clip_t < 0.97 and shotgun_reload_count >= 1
+	var second := clip_t >= 1.09 and clip_t < 1.31 and shotgun_reload_count == 2
+	_loose_shell.visible = clip_name == "reload" and (first or second)
+	if _loose_shell.visible:
+		_loose_shell.global_transform = skel.global_transform * rig.palm_xf("l") * Transform3D(
+			Basis(Vector3.RIGHT, PI / 2.0), Vector3(0.014, 0.023, -0.033))
+
+
+func _animate_parts(delta: float) -> void:
 	match item_id:
 		&"bow":
 			var flex := _ease(draw) * 0.2 - sin(_string_snap * 9.0) * _string_snap * 0.03
@@ -639,38 +790,37 @@ func _animate_parts(_delta: float) -> void:
 					var palm := skel.global_transform * rig.palm_xf("r")
 					var lp := item.global_transform.affine_inverse() * palm
 					a.transform = _look(lp.origin + lp.basis.z * 0.03, (lp.basis * Vector3(0.3, 0.2, -1.0)).normalized())
-		&"shotgun":
-			_shot_t += _delta
-			var k := clampf((_shot_t - 0.28) / 0.34, 0.0, 1.0)
-			_pump_off = sin(k * PI) * 0.085 if _shot_t < 1.0 else 0.0
-			if clip_name == "reload" and clip_t > 1.85 and clip_t < 2.05:
-				_pump_off = sin((clip_t - 1.85) / 0.2 * PI) * 0.085
-			var pm: Node3D = parts.get("Pump")
-			if pm:
-				if not parts.has("pump_rest"):
-					parts["pump_rest"] = pm.transform
-				pm.transform = (parts.pump_rest as Transform3D).translated(Vector3(0, 0, _pump_off))
 		&"revolver":
 			var cy: Node3D = parts.get("Cylinder")
 			if cy:
 				if not parts.has("cyl_rest"):
 					parts["cyl_rest"] = cy.transform
-				_cyl_angle = lerpf(_cyl_angle, _cyl_target, minf(1.0, _delta * 18.0))
+				_cyl_angle = lerpf(_cyl_angle, _cyl_target, 1.0 - exp(-delta * 18.0))
 				var rest: Transform3D = parts.cyl_rest
 				var pivot := Vector3(0, 0.026, 0)    # bore axis of the cylinder (item space)
-				cy.transform = Transform3D(Basis(Vector3.BACK, _cyl_angle), pivot) * Transform3D(Basis(), -pivot) * rest
+				var spin := Transform3D(Basis(Vector3.BACK, _cyl_angle), pivot) * Transform3D(Basis(), -pivot)
+				var opening := 0.0
+				if clip_name == "reload":
+					opening = smoothstep(0.27, 0.44, clip_t) * (1.0 - smoothstep(1.75, 1.91, clip_t))
+				var hinge := Vector3(-0.012, 0.004, -0.039)
+				var swing_out := Transform3D(Basis(Vector3.BACK, opening * 1.23), hinge) * Transform3D(Basis(), -hinge)
+				cy.transform = swing_out * spin * rest
 		&"ak47", &"m4":
 			var b: Node3D = parts.get("Bolt")
 			if b and parts.has("bolt_rest"):
 				var off := 0.0
 				if clip_name == "reload":
 					off = 0.075 * clampf(1.0 - absf(clip_t - 2.0) / 0.1, 0.0, 1.0)
-				off += clampf(_kick.x * 4.0, 0.0, 0.06)
+				if item_id == &"ak47":
+					off += 0.068 * smoothstep(0.0, AK_BOLT_CYCLE, _ak_bolt_left)
+				else:
+					off += clampf(_kick.x * 4.0, 0.0, 0.06)
 				b.transform = (parts.bolt_rest as Transform3D).translated_local(Vector3(0, 0, off))
 			var m: Node3D = parts.get("Magazine")
-			if m and mag_state == 0:
-				m.transform = parts.mag_rest
-				m.visible = true
+			if m:
+				m.visible = mag_state != 2
+				if mag_state == 0:
+					m.transform = parts.mag_rest
 
 
 func _place_string(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
@@ -726,7 +876,7 @@ func _update_flash(delta: float) -> void:
 	_flash_t -= delta
 	var on := _flash_t > 0.0
 	_flash.visible = on
-	var m: Node3D = parts.get("Muzzle")
+	var m: Node3D = parts.get(_muzzle_part)
 	if m and on:
 		var p := m.global_position
 		_flash.global_position = p + item_root.global_basis.z * -0.035
@@ -736,33 +886,41 @@ func _update_flash(delta: float) -> void:
 		_flash.global_basis = cam_basis
 		_flash.rotate_object_local(Vector3.BACK, roll)
 		_flash_light.global_position = p
-	_flash_light.light_energy = 2.6 if on else move_toward(_flash_light.light_energy, 0.0, delta * 60.0)
+	_flash_light.light_energy = 2.6 if on and m else 0.0
 
 
-func _eject_casing() -> void:
-	var e: Node3D = parts.get("Ejection")
+func _eject_casing(socket: Node3D = null, shell := false) -> void:
+	var e: Node3D = socket if shell else parts.get("Ejection")
 	if e == null:
 		return
+	var mi := _build_casing(shell)
+	add_child(mi)
+	var local := global_transform.affine_inverse() * e.global_transform
+	mi.transform = Transform3D(Basis(Vector3.BACK, PI / 2), local.origin)
+	var v := Vector3(randf_range(0.2, 0.5), 0.9, 1.0) if shell else Vector3(randf_range(1.6, 2.2), randf_range(1.0, 1.6), randf_range(0.2, 0.6))
+	_casings.append({"node": mi, "v": v, "spin": Vector3(randf_range(-30, 30), randf_range(-20, 20), randf_range(10, 25)), "t": 0.0})
+
+
+func _build_casing(shell: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.0045
 	cyl.bottom_radius = 0.0057
-	cyl.height = 0.039
+	cyl.height = 0.058 if shell else 0.039
+	if shell:
+		cyl.top_radius = 0.008
+		cyl.bottom_radius = 0.009
 	cyl.radial_segments = 8
 	cyl.rings = 1
 	mi.mesh = cyl
 	var mat := ShaderMaterial.new()
 	mat.shader = VM_SHADER
-	mat.set_shader_parameter("albedo_color", Color(0.78, 0.55, 0.22))
-	mat.set_shader_parameter("metallic", 1.0)
+	mat.set_shader_parameter("albedo_color", Color(0.44, 0.095, 0.055) if shell else Color(0.78, 0.55, 0.22))
+	mat.set_shader_parameter("metallic", 0.15 if shell else 1.0)
 	mat.set_shader_parameter("roughness", 0.3)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-	var local := global_transform.affine_inverse() * e.global_transform
-	mi.transform = Transform3D(Basis(Vector3.BACK, PI / 2), local.origin)
-	var v := Vector3(randf_range(1.6, 2.2), randf_range(1.0, 1.6), randf_range(0.2, 0.6))
-	_casings.append({"node": mi, "v": v, "spin": Vector3(randf_range(-30, 30), randf_range(-20, 20), randf_range(10, 25)), "t": 0.0})
+	return mi
 
 
 func _update_casings(delta: float) -> void:

@@ -163,7 +163,7 @@ blender -b -P tools/blender/make_trees.py -- .
 blender -b -P tools/blender/make_items.py -- .
 blender -b -P tools/blender/make_character.py -- assets/models/character/survivor.glb source_assets   # needs MPFB
 blender -b -P tools/blender/make_survival_assets.py -- . assets/models/character/survivor.glb   # crate, log/stone pickups, pebbles, icons
-blender -b -P tools/blender/make_weapons.py -- .     # AK-47, bow, arrow, spear, ammo, meat, hide + icons
+blender -b -P tools/blender/make_weapons.py -- .     # Bow, arrow, spear, ammo, meat, hide and icons
 blender -b -P tools/blender/make_animals.py -- .     # wolf and bear (sculpted, rigged)
 python3 tools/make_sounds.py assets/audio                                 # synthesized sound effects
 python3 tools/make_sounds_wildlife.py assets/audio                        # weapon, animal and combat sounds
@@ -187,8 +187,9 @@ Measured on an Apple M1 at 1600x900: about 48-50 FPS at spawn (vsync 60), world 
   weathered_planks, green_rough_planks, rusty_metal_02.
 - Clothing: MakeHuman system assets (CC0): male_casualsuit05/06, shoes03.
 - Sounds: synthesized for this project by tools/make_sounds.py and tools/make_sounds_wildlife.py (no recordings used).
-- Weapons, ammo, meat, hide, wolf and bear models and their textures: generated for this project by the Blender
-  scripts in tools/blender (no third-party models).
+- Survival weapons, ammo, meat, hide, wolf and bear models were generated using the Blender scripts in `tools/blender`.
+- The AK-47 uses “Ak47 Rust” by Kuba.Bajster. It was rescaled and fitted with separate magazine and charging-handle meshes and game sockets in `tools/blender/fit_legacy_ak.py`. [Original model](https://sketchfab.com/3d-models/ak47-rust-e62f7e5b297046a9872ed362b9706654) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- The double-barrel shotgun uses “Rust Double Barrel Shotgun” by jeod007. The game model and icon were adapted with a silver and rust finish, revised scale, a separate barrel assembly, and game sockets. The adapted model and icon are under CC BY-NC-SA 4.0. [Original model](https://sketchfab.com/3d-models/rust-double-barrel-shotgun-d97444ed26ca489ca1b7a82fcf8d79dd) · [License](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 - Human character: **MakeHuman** system assets (CC0) via **MPFB 2** for Blender.
 - Fonts: **Oswald** and **Roboto Condensed** (SIL Open Font License, see assets/fonts/).
 - Engine: Godot 4.7 (MIT). Trees, items, icons, shaders and code were made for this project.

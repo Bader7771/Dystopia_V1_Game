@@ -32,7 +32,8 @@ void fragment() {
 	vec4 a = albedo_color;
 	if (has_albedo) a *= texture(albedo_tex, uv);
 	if (use_vertex_color) a *= COLOR;
-	ALBEDO = a.rgb;
+	float luminance = dot(a.rgb, vec3(0.2126, 0.7152, 0.0722));
+	ALBEDO = mix(a.rgb, vec3(luminance), 0.09);
 	float r = roughness;
 	float m = metallic;
 	if (has_orm) {
@@ -40,9 +41,9 @@ void fragment() {
 		r *= o.g;
 		m *= o.b;
 	}
-	ROUGHNESS = r;
+	ROUGHNESS = max(r, 0.38);
 	METALLIC = m;
-	SPECULAR = 0.5;
+	SPECULAR = 0.38;
 	if (has_normal) {
 		NORMAL_MAP = texture(normal_tex, uv).rgb;
 		NORMAL_MAP_DEPTH = normal_strength;

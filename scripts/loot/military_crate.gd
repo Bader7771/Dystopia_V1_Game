@@ -40,6 +40,7 @@ var _applying_sync := false
 var looter := 0                   ## server: peer id currently searching this crate (0 = nobody)
 var _beacon: OmniLight3D
 var _beacon_t := 0.0
+var _take_pending := false
 
 
 func setup(p_kind: int, p_elite: bool, seed_value: int) -> void:
@@ -106,12 +107,17 @@ func request_open() -> void:
 		return
 	var peer := multiplayer.get_remote_sender_id()
 	if _server_try_open(peer):
+		_sync_state.rpc_id(peer, true, _snapshot())
 		_grant_open.rpc_id(peer)
 
 
 @rpc("authority", "call_remote", "reliable")
 func _grant_open() -> void:
-	_open_locally()
+	_take_pending = false
+	if Game.is_playing():
+		_open_locally()
+	else:
+		request_release.rpc_id(1)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -120,7 +126,73 @@ func request_release() -> void:
 		looter = 0
 
 
-## Server: claim the crate for `peer` (a lock held by a peer that has left is ignored).
+## Remote inventory UI: reserve only the space the player currently has, then ask the host to remove those stacks.
+func take_remote(indices: Array[int]) -> bool:
+	if multiplayer.is_server() or _take_pending or not opened or Game.container != self:
+		return false
+	var interaction := Game.player.get_node("Interaction") as PlayerInteraction
+	var projected := Inventory.new()
+	projected.slots = interaction.inventory.slots.duplicate(true)
+	var requests: Array = []
+	for i in indices:
+		var slot = inventory.get_slot(i)
+		if slot == null:
+			continue
+		var qty: int = slot.qty - projected.add_item(slot.id, slot.qty, Inventory.extra_of(slot))
+		if qty > 0:
+			requests.append([i, slot.id, qty])
+	if requests.is_empty():
+		return false
+	_take_pending = true
+	if rpc_id(1, "_request_take", requests) != OK:
+		_take_pending = false
+		return false
+	return true
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_take(requests: Array) -> void:
+	if not multiplayer.is_server():
+		return
+	var peer := multiplayer.get_remote_sender_id()
+	_grant_take.rpc_id(peer, _server_take(peer, requests))
+
+
+func _server_take(peer: int, requests: Array) -> Array:
+	var taken: Array = []
+	if not multiplayer.is_server() or not opened or peer != looter or requests.size() > SLOTS:
+		return taken
+	for request in requests:
+		if not (request is Array) or request.size() != 3:
+			continue
+		if not (request[0] is int and request[1] is StringName and request[2] is int):
+			continue
+		var i: int = request[0]
+		var qty: int = request[2]
+		if i < 0 or i >= inventory.size() or qty <= 0:
+			continue
+		var slot = inventory.get_slot(i)
+		if slot == null or slot.id != request[1]:
+			continue
+		var id: StringName = slot.id
+		var extra := Inventory.extra_of(slot)
+		taken.append([id, inventory.take_from(i, qty), extra])
+	return taken
+
+
+@rpc("authority", "call_remote", "reliable")
+func _grant_take(stacks: Array) -> void:
+	_take_pending = false
+	if not is_instance_valid(Game.player):
+		return
+	var interaction := Game.player.get_node("Interaction") as PlayerInteraction
+	for stack in stacks:
+		var got := interaction.give(stack[0], stack[1], stack[2])
+		if got < stack[1]:
+			interaction.spawn_dropped_item(stack[0], stack[1] - got, stack[2])
+
+
+## Server: claim the crate for the requesting peer. Disconnected peers no longer hold a lock.
 func _server_try_open(peer: int) -> bool:
 	if looter != 0 and looter != peer and (looter == 1 or looter in multiplayer.get_peers()):
 		return false
@@ -154,11 +226,13 @@ func refill() -> void:
 func _process(delta: float) -> void:
 	if _beacon:
 		_beacon_t += delta
-		var on := not is_empty() and fmod(_beacon_t, 1.6) < 0.12
-		_beacon.light_energy = 2.2 if on else 0.0
-		(_beacon.get_meta("bulb") as StandardMaterial3D).emission_energy_multiplier = 4.0 if on else 0.15
+		var on := not opened and fmod(_beacon_t, 2.3) < 0.14
+		_beacon.light_energy = 0.7 if on else 0.0
+		(_beacon.get_meta("bulb") as StandardMaterial3D).emission_energy_multiplier = 1.7 if on else 0.12
 	if not opened or not multiplayer.is_server():
 		return
+	if looter > 1 and not looter in multiplayer.get_peers():
+		looter = 0
 	if Game.container == self or looter != 0:      # someone is looking inside: hold the timer
 		return
 	if respawn_left < 0.0:
@@ -185,17 +259,31 @@ func _dress_special(m: Node3D, bb: AABB) -> void:
 				var dup := src.duplicate() as BaseMaterial3D
 				dup.albedo_color = Color(0.3, 0.31, 0.32)
 				mi.set_surface_override_material(i, dup)
+	var body := m.find_child("Body", true, false) as MeshInstance3D
+	var paint_bounds := body.transform * body.get_aabb() if body else bb
 	var strap_mat := StandardMaterial3D.new()
-	strap_mat.albedo_color = Color(0.85, 0.66, 0.12)
+	strap_mat.albedo_color = Color(0.59, 0.47, 0.17)
 	strap_mat.roughness = 0.7
 	# a hazard-yellow band painted round the body, just under the lid line
 	var band := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(bb.size.x + 0.008, 0.07, bb.size.z + 0.008)
+	bm.size = Vector3(paint_bounds.size.x + 0.008, 0.07, paint_bounds.size.z + 0.008)
 	band.mesh = bm
 	band.material_override = strap_mat
-	band.position = Vector3(bb.get_center().x, bb.position.y + bb.size.y * 0.55, bb.get_center().z)
+	band.position = Vector3(paint_bounds.get_center().x, paint_bounds.position.y + paint_bounds.size.y * 0.55, paint_bounds.get_center().z)
 	m.add_child(band)
+	for side in [-1, 1]:
+		var stencil := Label3D.new()
+		stencil.text = "ARMORY 04"
+		stencil.font_size = 34
+		stencil.pixel_size = 0.0019
+		stencil.outline_size = 0
+		stencil.modulate = Color(0.77, 0.73, 0.58)
+		stencil.shaded = true
+		stencil.position = Vector3(paint_bounds.get_center().x, paint_bounds.position.y + paint_bounds.size.y * 0.32,
+			paint_bounds.get_center().z + side * (paint_bounds.size.z * 0.5 + 0.004))
+		stencil.rotation.y = PI if side < 0 else 0.0
+		m.add_child(stencil)
 	var bulb := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = 0.035
@@ -206,7 +294,7 @@ func _dress_special(m: Node3D, bb: AABB) -> void:
 	bulb_mat.emission_enabled = true
 	bulb_mat.emission = Color(1.0, 0.1, 0.05)
 	bulb.material_override = bulb_mat
-	bulb.position = Vector3(bb.end.x - 0.08, bb.end.y + 0.02, bb.position.z + 0.08)
+	bulb.position = Vector3(paint_bounds.end.x - 0.12, bb.end.y + 0.01, paint_bounds.end.z - 0.12)
 	add_child(bulb)
 	_beacon = OmniLight3D.new()
 	_beacon.light_color = Color(1.0, 0.12, 0.06)
@@ -233,6 +321,7 @@ func _snapshot() -> Array:
 func _sync_state(is_open: bool, contents: Array) -> void:
 	if not multiplayer.is_server():
 		_applying_sync = true
+		inventory.slots.fill(null)
 		for i in mini(contents.size(), inventory.slots.size()):
 			inventory.slots[i] = contents[i]
 		_applying_sync = false

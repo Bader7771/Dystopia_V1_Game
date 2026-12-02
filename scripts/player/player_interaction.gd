@@ -41,6 +41,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			select_slot(i)
 	if event.is_action_pressed("interact") and target_interactable:
+		body.reach_down()
 		target_interactable.interact(self)
 		get_viewport().set_input_as_handled()
 	if event.is_action_pressed("use"):
@@ -159,14 +160,18 @@ func drop(inv: Inventory, i: int, qty := 0) -> bool:
 	var extra := Inventory.extra_of(s)
 	var id: StringName = s.id
 	inv.take_from(i, n)
-	var pk := ResourcePickup.create(id, n, extra)
+	spawn_dropped_item(id, n, extra)
+	Sfx.play("cloth", -6.0)
+	return true
+
+
+func spawn_dropped_item(id: StringName, qty: int, extra: Dictionary) -> void:
+	var pk := ResourcePickup.create(id, qty, extra)
 	get_tree().current_scene.add_child(pk)
 	var cam := player.head.camera
 	var fwd := -player.global_basis.z
 	pk.global_position = cam.global_position + fwd * 0.7 + Vector3.DOWN * 0.35
 	pk.linear_velocity = fwd * 2.2 + Vector3.UP * 1.2
-	Sfx.play("cloth", -6.0)
-	return true
 
 
 ## Eat / use a consumable from slot i.

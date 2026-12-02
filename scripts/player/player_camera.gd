@@ -6,7 +6,7 @@ extends Node3D
 @export var crouch_eye_height := 1.08
 @export var base_fov := 75.0
 @export var sprint_fov := 82.0
-@export var bob_amount := 0.045
+@export var bob_amount := 0.026
 
 @onready var camera: Camera3D = $Camera
 @onready var player: PlayerController = get_parent()
@@ -14,7 +14,7 @@ extends Node3D
 var pitch := 0.0
 var zoom := 1.0          ## FOV multiplier (aiming down sights)
 var sens_scale := 1.0    ## mouse sensitivity multiplier (aiming down sights)
-var _bob_t := 0.0
+var _bob_weight := 0.0
 var _dip := 0.0
 var _shake := 0.0
 
@@ -45,25 +45,26 @@ func look(yaw_delta: float, pitch_delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	var speed := player.horizontal_speed()
-	var on_floor := player.is_on_floor()
+	var movement := player.get_real_velocity()
+	var speed := Vector2(movement.x, movement.z).length()
+	var grounded := player.is_on_floor()
 	var target_h := crouch_eye_height if player.is_crouching else eye_height
-	position.y = move_toward(position.y, target_h, delta * 3.5)
+	if Game.state != Game.State.DEAD:
+		position.y = move_toward(position.y, target_h, delta * 3.5)
 
-	if on_floor and speed > 0.5:
-		_bob_t += delta * speed * 1.9
-	else:
-		_bob_t = lerpf(_bob_t, roundf(_bob_t / PI) * PI, delta * 4.0)
-	var amp := bob_amount * clampf(speed / player.walk_speed, 0.0, 1.6)
-	camera.position.y = sin(_bob_t * 2.0) * amp * 0.6 - _dip
-	camera.position.x = cos(_bob_t) * amp * 0.5
-	_dip = lerpf(_dip, 0.0, delta * 6.0)
+	var target_bob := clampf(speed / player.walk_speed, 0.0, 1.4) if grounded else 0.0
+	_bob_weight = lerpf(_bob_weight, target_bob, 1.0 - exp(-delta * 9.0))
+	var stride := (player.get_node("Body") as PlayerBody).animator.phase
+	var amp := bob_amount * _bob_weight * (0.55 if player.is_crouching else 1.0)
+	camera.position.y = sin(stride * 2.0) * amp * 0.65 - _dip
+	camera.position.x = sin(stride) * amp * 0.42
+	_dip *= exp(-delta * 8.0)
 	# hurt shake
 	_shake = move_toward(_shake, 0.0, delta * 2.5)
 	camera.rotation = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.02
 
 	var want_fov := sprint_fov if player.is_sprinting and speed > player.walk_speed + 0.5 else base_fov
-	camera.fov = lerpf(camera.fov, want_fov * zoom, delta * 10.0)
+	camera.fov = lerpf(camera.fov, want_fov * zoom, 1.0 - exp(-delta * 10.0))
 
 
 ## Camera jolt when the player is hit.
@@ -73,4 +74,4 @@ func shake(amount: float) -> void:
 
 
 func _on_landed(impact: float) -> void:
-	_dip = clampf(impact * 0.025, 0.0, 0.18)
+	_dip = clampf(impact * 0.017, 0.0, 0.13)

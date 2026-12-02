@@ -14,6 +14,8 @@ var selected := false
 var placeholder := ""    # e.g. "HEAD" for empty equipment slots
 var flat := false        ## inventory-screen look: square, muted, light selection outline
 var _hover := false
+var read_only := false
+var remote_take: Callable
 
 
 func _init(inv: Inventory = null, i: int = -1, size_px := 76) -> void:
@@ -93,7 +95,7 @@ func _get_drag_data(_at: Vector2):
 	var holder := Control.new()
 	holder.add_child(prev)
 	set_drag_preview(holder)
-	return {"type": "inv_slot", "index": index, "inventory": inventory}
+	return {"type": "inv_slot", "index": index, "inventory": inventory, "read_only": read_only}
 
 
 func _can_drop_data(_at: Vector2, data) -> bool:
@@ -101,17 +103,26 @@ func _can_drop_data(_at: Vector2, data) -> bool:
 		return false
 	var src: Inventory = data.inventory
 	var s = src.get_slot(data.index)
-	return s != null and inventory.accepts(index, s.id)
+	if read_only or s == null or not inventory.accepts(index, s.id):
+		return false
+	if data.get("read_only", false):
+		return remote_take.is_valid() and not inventory.is_equip_slot(index)
+	return true
 
 
 func _drop_data(_at: Vector2, data) -> void:
-	if inventory.transfer(data.inventory, data.index, index):
+	if data.get("read_only", false):
+		if remote_take.is_valid():
+			remote_take.call(data.index)
+		return
+	if not read_only and inventory.transfer(data.inventory, data.index, index):
 		Sfx.play("cloth", -10.0, 0.15)
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and inventory and index >= 0:
-		inventory.split(index)
+		if not read_only:
+			inventory.split(index)
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.double_click and event.button_index == MOUSE_BUTTON_LEFT and inventory and index >= 0:
 		activated.emit(self)

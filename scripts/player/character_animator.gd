@@ -30,6 +30,15 @@ var _blend_air := 0.0
 var _blend_crouch := 0.0
 var _blend_hold := 0.0
 var _t := 0.0
+var _gait_velocity := Vector3.ZERO
+var _look_pitch := 0.0
+var _turn := 0.0
+var _landing := 0.0
+var _pelvis_offset := Vector3.ZERO
+var _pelvis_rest := Vector3.ZERO
+var _pelvis_parent := Basis.IDENTITY
+var _leg_lengths := {}
+var pelvis_position := Vector3.ZERO
 
 var body_pose := {}
 var view_pose := {}
@@ -57,19 +66,144 @@ func setup(skel: Skeleton3D) -> void:
 		_len[pair[0]] = d.length()
 
 
-func update(delta: float, speed: float, fwd_sign: float, on_floor: bool, crouching: bool, holding: bool, pitch: float) -> void:
+	_pelvis_rest = skel.get_bone_rest(_idx["pelvis"]).origin
+	var parent := skel.get_bone_parent(_idx["pelvis"])
+	if parent >= 0:
+		_pelvis_parent = skel.get_bone_global_rest(parent).basis.inverse()
+	for side in ["l", "r"]:
+		var thigh: Vector3 = _gpos["thigh_" + side]
+		var knee: Vector3 = _gpos["calf_" + side]
+		var ankle: Vector3 = _gpos["foot_" + side]
+		_leg_lengths[side] = Vector2(thigh.distance_to(knee), knee.distance_to(ankle))
+	pelvis_position = _pelvis_rest
+
+
+func land(impact_speed: float) -> void:
+	_landing = clampf((impact_speed - 1.0) / 8.0, 0.0, 1.0)
+
+
+## Player locomotion is driven by actual movement after collision resolution, in model space.
+## The stance portion of each step moves the planted ankle backwards at ground speed.
+func update_player(delta: float, motion: Vector3, vertical_speed: float, grounded: bool, floor_up: Vector3,
+		crouch: float, pitch: float, yaw_rate: float, item: StringName, reach: float, weapon_motion: float) -> void:
 	_t += delta
-	_blend_move = lerpf(_blend_move, clampf(speed / 3.0, 0.0, 1.0), delta * 8.0)
-	_blend_run = lerpf(_blend_run, clampf((speed - 4.6) / 2.0, 0.0, 1.0), delta * 6.0)
-	_blend_air = lerpf(_blend_air, 0.0 if on_floor else 1.0, delta * 10.0)
-	_blend_crouch = lerpf(_blend_crouch, 1.0 if crouching else 0.0, delta * 8.0)
-	_blend_hold = lerpf(_blend_hold, 1.0 if holding else 0.0, delta * 8.0)
+	var ground_motion := motion if grounded else Vector3.ZERO
+	_gait_velocity = _gait_velocity.lerp(ground_motion, 1.0 - exp(-delta * 13.0))
+	var speed := _gait_velocity.length()
+	_blend_move = lerpf(_blend_move, clampf(speed / 1.7, 0.0, 1.0), 1.0 - exp(-1.0 - exp(-delta * 10.0)))
+	_blend_run = lerpf(_blend_run, smoothstep(3.6, 6.15, speed), 1.0 - exp(-delta * 7.0))
+	_blend_air = lerpf(_blend_air, 0.0 if grounded else 1.0, 1.0 - exp(-delta * (14.0 if grounded else 9.0)))
+	_blend_hold = lerpf(_blend_hold, 0.0 if item == &"" else 1.0, 1.0 - exp(-1.0 - exp(-delta * 10.0)))
+	_look_pitch = lerpf(_look_pitch, pitch, 1.0 - exp(-delta * 16.0))
+	_turn = lerpf(_turn, clampf(yaw_rate * 0.045, -0.18, 0.18), 1.0 - exp(-1.0 - exp(-delta * 10.0)))
+	_landing = move_toward(_landing, 0.0, delta * 4.0)
+
+	var cycle_length := lerpf(1.78, 2.55, _blend_run) * lerpf(1.0, 0.65, crouch)
+	phase = fposmod(phase + speed * delta * TAU / cycle_length, TAU)
+	var gait_weight := _blend_move * (1.0 - _blend_air)
+	var stride := sin(phase) * gait_weight
+	var step := cos(phase * 2.0) * gait_weight
+	var breath := sin(_t * 1.65) * 0.013 * (1.0 - gait_weight)
+	var down := clampf(-_look_pitch, 0.0, 1.4)
+	var up := clampf(_look_pitch, 0.0, 1.25)
+	# Hips counterbalance the forward lean, while the chest and head share pitch.
+	var lean := 0.045 * gait_weight + 0.13 * _blend_run + 0.21 * crouch
+	var impact := sin(_landing * PI) * sqrt(_landing)
+	_pelvis_offset = Vector3(
+		stride * 0.025,
+		-0.055 - 0.065 * gait_weight - 0.045 * _blend_run - 0.46 * crouch - 0.12 * impact + step * 0.025,
+		-0.11 * crouch - 0.035 * down - 0.065 * reach)
+	pelvis_position = _pelvis_rest + _pelvis_parent * _pelvis_offset
+
+	var rotations := idle_rotations()
+	var forward := clampf(_gait_velocity.z / 2.0, -1.0, 1.0)
+	var side_lean := clampf(_gait_velocity.x * -0.026, -0.11, 0.11)
+	rotations["pelvis"] = _ry(stride * 0.08 * forward + _turn * 0.22) * _rz(stride * 0.033 + side_lean)
+	rotations["spine_01"] = _rx(lean * 0.45 + down * 0.04 + reach * 0.10) * _ry(-stride * 0.065 + _turn * 0.35)
+	rotations["spine_02"] = _rx(lean * 0.35 + down * 0.07 + reach * 0.12 + breath) * _ry(-stride * 0.04 + _turn * 0.35)
+	rotations["spine_03"] = _rx(lean * 0.20 + down * 0.10 - up * 0.09 + impact * 0.12 + breath)
+	rotations["neck_01"] = _rx(down * 0.27 - up * 0.32 - lean * 0.35)
+	rotations["head"] = _rx(down * 0.44 - up * 0.48 - lean * 0.55 - reach * 0.17) * _ry(_turn * 0.55)
+	_pose_player_arms(rotations, stride, forward, crouch, item, reach, weapon_motion)
+	var pelvis: Quaternion = rotations["pelvis"]
+	var direction := _gait_velocity.normalized()
+	var duty := lerpf(0.61, 0.50, _blend_run)
+	for side in ["l", "r"]:
+		var offset := 0.0 if side == "l" else 0.5
+		var fraction := fposmod(phase / TAU + offset, 1.0)
+		_pose_leg(rotations, side, pelvis, floor_up, direction, fraction, duty, cycle_length,
+			gait_weight, crouch, vertical_speed)
+	body_pose = _solve(rotations, {})
+
+
+func _pose_leg(rotations: Dictionary, side: String, pelvis: Quaternion, floor_up: Vector3,
+		direction: Vector3, fraction: float, duty: float, cycle_length: float, weight: float,
+		crouch: float, vertical_speed: float) -> void:
+	var thigh := "thigh_" + side
+	var calf := "calf_" + side
+	var foot := "foot_" + side
+	var hip: Vector3 = _gpos["pelvis"]
+	var thigh_rest: Vector3 = _gpos[thigh]
+	var knee_rest: Vector3 = _gpos[calf]
+	var ankle_rest: Vector3 = _gpos[foot]
+	var shoulder := hip + _pelvis_offset + pelvis * (thigh_rest - hip)
+	var swing_t := clampf((fraction - duty) / (1.0 - duty), 0.0, 1.0)
+	var span := cycle_length * duty
+	var travel := span * (0.5 - fraction / duty) if fraction < duty else span * (smoothstep(0.0, 1.0, swing_t) - 0.5)
+	var step_height := lerpf(0.13, 0.25, _blend_run) * lerpf(1.0, 0.6, crouch)
+	var ankle := ankle_rest + direction * travel * weight
+	ankle.y += sin(swing_t * PI) * step_height * weight
+	if floor_up.y > 0.7:
+		ankle.y -= (floor_up.x * ankle.x + floor_up.z * ankle.z) / floor_up.y
+	var side_sign := 1.0 if side == "l" else -1.0
+	var rising := smoothstep(-3.0, 3.0, vertical_speed)
+	var flight := ankle_rest + Vector3(0, 0.15 + rising * 0.12 + side_sign * 0.045, 0.04 + rising * side_sign * 0.16)
+	ankle = ankle.lerp(flight, _blend_air)
+	var lens: Vector2 = _leg_lengths[side]
+	var bend := Vector3(0.15 * side_sign, 0.0, 1.0)
+	var aim := _two_bone(shoulder, ankle, lens.x, lens.y, -bend)
+	var thigh_abs := Quaternion((knee_rest - thigh_rest).normalized(), aim.upper)
+	var calf_abs := Quaternion((ankle_rest - knee_rest).normalized(), aim.fore)
+	var toe := _rx(-sin(swing_t * TAU) * 0.14 * weight + _blend_air * 0.26)
+	var slope := Quaternion(Vector3.UP, floor_up).slerp(Quaternion.IDENTITY, _blend_air)
+	rotations[thigh] = pelvis.inverse() * thigh_abs
+	rotations[calf] = thigh_abs.inverse() * calf_abs
+	rotations[foot] = calf_abs.inverse() * slope * toe
+
+
+func _pose_player_arms(rotations: Dictionary, stride: float, forward: float, crouch: float,
+		item: StringName, reach: float, weapon_motion: float) -> void:
+	var arm_swing := stride * forward * lerpf(0.34, 0.69, _blend_run)
+	var elbow := 0.20 + 0.53 * _blend_run + 0.20 * _blend_air
+	var support := _blend_hold if item in [&"ak47", &"m4", &"shotgun", &"revolver", &"bow", &"spear", &"stone_pickaxe"] else 0.0
+	var windup := smoothstep(0.0, 0.27, swing) * (1.0 - smoothstep(0.27, 0.52, swing))
+	var strike := smoothstep(0.26, 0.51, swing) * (1.0 - smoothstep(0.55, 1.0, swing))
+	var action := -windup * 0.85 + strike * 0.42 - weapon_motion * 0.22
+	rotations["upperarm_r"] = _rx(lerpf(-arm_swing, -0.89 + action + reach * 0.30, _blend_hold)) * _rz(0.54)
+	rotations["lowerarm_r"] = _rx(lerpf(-elbow, -0.90 - windup * 0.32 + strike * 0.45, _blend_hold))
+	rotations["upperarm_l"] = _rx(lerpf(arm_swing - reach * 0.22, -0.79 + action * 0.7, support)) * _rz(-0.50)
+	rotations["lowerarm_l"] = _rx(lerpf(-elbow - crouch * 0.20, -0.92 + strike * 0.36, support))
+
+
+func apply_player(skel: Skeleton3D) -> void:
+	skel.set_bone_pose_position(_idx["pelvis"], pelvis_position)
+	apply(skel, body_pose)
+
+
+func update(delta: float, speed: float, fwd_sign: float, on_floor: bool, crouching: bool, holding: bool, pitch: float, solve_poses := true) -> void:
+	_t += delta
+	_blend_move = lerpf(_blend_move, clampf(speed / 3.0, 0.0, 1.0), 1.0 - exp(-delta * 8.0))
+	_blend_run = lerpf(_blend_run, clampf((speed - 4.6) / 2.0, 0.0, 1.0), 1.0 - exp(-delta * 6.0))
+	_blend_air = lerpf(_blend_air, 0.0 if on_floor else 1.0, 1.0 - exp(-delta * 10.0))
+	_blend_crouch = lerpf(_blend_crouch, 1.0 if crouching else 0.0, 1.0 - exp(-delta * 8.0))
+	_blend_hold = lerpf(_blend_hold, 1.0 if holding else 0.0, 1.0 - exp(-delta * 8.0))
 	hold_blend = _blend_hold
 	var stride := lerpf(1.55, 2.3, _blend_run)
 	phase += fwd_sign * speed * delta * TAU / stride
 	last_rotations = _body_rotations(pitch)
-	body_pose = _solve(last_rotations, {})
-	view_pose = _solve(_view_rotations(), _view_targets())
+	if solve_poses:
+		body_pose = _solve(last_rotations, {})
+		view_pose = _solve(_view_rotations(), _view_targets())
 
 
 func _body_rotations(pitch: float) -> Dictionary:
