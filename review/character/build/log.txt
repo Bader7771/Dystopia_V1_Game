@@ -1,0 +1,88 @@
+/Users/abc/Desktop/GAME STUDIO/rust-legacy-reborn/tools/blender/make_character.py:288: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat.use_nodes = True
+/Users/abc/Desktop/GAME STUDIO/rust-legacy-reborn/tools/blender/make_character.py:302: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes = True
+[INFO ] services.locationservice ...............: Not adding link to MakeHuman user data, since neither explicit path nor auto-discovery is set in preferences.
+[INFO ] mpfb.init ..............................: Build info 20261010
+[INFO ] mpfb.init ..............................: Online access preference is not enabled. Not checking if MakeHuman is online.
+[INFO ] mpfb.init ..............................: MPFB initialization has finished.
+[WARN ] material.mhmaterial ....................: Patching input material line to cater for non-normalized key ('bumpTexture', 'bumpmapTexture')
+MASK verts shirt/jacket/pants/boots: [1652, 2438, 3404, 3130]
+DEFINE moved 4250 verts, max 7.0 mm, mean |push| 1.76 mm
+SHORTS verts 460
+GEAR faces Outfit_helmet 508
+GEAR Outfit_helmet 510
+GEAR Outfit_vest 1872
+MASK Outfit_jacket under Outfit_vest 844 of 2309
+MASK Outfit_shirt under Outfit_vest 1478 of 2822
+GEAR faces Outfit_gloves 3162
+GEAR Outfit_gloves 3190
+BROWS recoloured eyebrow001.png
+BROWS recoloured eyebrow001.png
+BROWS recoloured eyelashes02.png
+Info: Baking map saved to internal image, save it externally or pack it
+SKIN landmarks: neck_top z 1.684, eyes z 1.724 y -0.140, top z 1.842, head y -0.038
+SKIN hair pixels removed: 452304 (face lum 0.217)
+Info: Baking map saved to internal image, save it externally or pack it
+SKIN roughness mean 0.58 (min 0.32 max 0.90), AO mean 0.61
+OBJ Outfit_boots MESH 2222
+OBJ Outfit_gloves MESH 3190
+OBJ Outfit_helmet MESH 510
+OBJ Outfit_jacket MESH 2309
+OBJ Outfit_pants MESH 886
+OBJ Outfit_shirt MESH 2822
+OBJ Outfit_shorts MESH 460
+OBJ Outfit_vest MESH 1872
+OBJ Survivor ARMATURE 
+OBJ Survivor.body MESH 13380
+OBJ Survivor.eyebrow001 MESH 124
+OBJ Survivor.eyelashes02 MESH 250
+OBJ Survivor.high-poly MESH 1064
+INFO Draco is available, use library at /Applications/Blender.app/Contents/Resources/5.2/scripts/addons_core/io_scene_gltf2/libbf_intern_draco_bridge.dylib
+INFO MeshOptimizer is available, use library at /Applications/Blender.app/Contents/Resources/5.2/scripts/addons_core/io_scene_gltf2/libbf_intern_meshopt_bridge.dylib
+17:34:25 | INFO: Starting glTF 2.0 export
+17:34:25 | INFO: Extracting primitive: shoes03
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: base.004
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | WARNING: There are more than 4 joint vertex influences.The 4 with highest weight will be used (and normalized).
+17:34:25 | INFO: Extracting primitive: base.002
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: male_casualsuit05
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: male_casualsuit05.001
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: male_casualsuit06
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: base.001
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: Outfit_vest
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: base
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: eyebrow001
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: eyelashes02
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:25 | INFO: Extracting primitive: high-poly
+17:34:25 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+17:34:25 | INFO: Primitives created: 1
+17:34:26 | INFO: Finished glTF 2.0 export in 0.8894960880279541 s
+
+EXPORTED review/character/build/survivor_v2.glb
+Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:31:22)
+OBJ import of 'base.obj' took 12.22 ms
+OBJ import of 'high-poly.obj' took 1.33 ms
+OBJ import of 'eyelashes02.obj' took 0.68 ms
+OBJ import of 'eyebrow001.obj' took 0.47 ms
+OBJ import of 'male_casualsuit06.obj' took 2.57 ms
+OBJ import of 'male_casualsuit05.obj' took 2.19 ms
+OBJ import of 'shoes03.obj' took 2.03 ms
+
+Blender quit
