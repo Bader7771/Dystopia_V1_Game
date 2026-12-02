@@ -164,3 +164,21 @@ static func tree_impact(parent: Node, base: Vector3, dir: Vector3, length: float
 		[Color(0.28, 0.36, 0.2), Color(0.42, 0.38, 0.22), Color(0.2, 0.28, 0.16)])
 	np.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	np.emission_sphere_radius = 2.0
+
+
+## Blood spray and a little mist where a weapon hits an animal.
+static func blood(parent: Node, at: Vector3, normal: Vector3) -> void:
+	var n := normal if normal.length() > 0.1 else Vector3.UP
+	var p := _burst(parent, at + n * 0.03, _chip(), 10, (n + Vector3(0, 0.3, 0)).normalized(), 40.0, 2.6, 9.8, 0.7,
+		[Color(0.35, 0.02, 0.02), Color(0.22, 0.01, 0.01), Color(0.45, 0.05, 0.04)], 0.25, 0.6)
+	p.angular_velocity_min = 0
+	p.angular_velocity_max = 0
+	_puff(parent, at + n * 0.05, 4, Color(0.45, 0.04, 0.03, 0.35), 0.25, 0.5, 0.05)
+
+
+## Earth and grit thrown up by a bullet or arrow hitting the ground.
+static func dust(parent: Node, at: Vector3, normal: Vector3) -> void:
+	var n := normal if normal.length() > 0.1 else Vector3.UP
+	_burst(parent, at + n * 0.03, _chunk(), 8, (n + Vector3(0, 0.8, 0)).normalized(), 35.0, 3.2, 9.8, 0.8,
+		[Color(0.33, 0.27, 0.19), Color(0.24, 0.2, 0.14)], 0.2, 0.5)
+	_puff(parent, at + n * 0.08, 4, Color(0.5, 0.44, 0.34, 0.3), 0.45, 1.0, 0.08)

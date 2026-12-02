@@ -2,17 +2,18 @@ class_name Inventory
 extends RefCounted
 ## Slot-based container, used for the player and for loot containers.
 ## Player layout: slots 0..HOTBAR_SIZE-1 are the hotbar (belt), then the main grid (backpack), then
-## EQUIP_SIZE equipment slots (shirt, jacket, legs, feet) that only accept matching clothing.
+## EQUIP_SIZE equipment slots (head, chest armour, torso, hands, legs, feet: see ItemData.Slot) that only accept
+## matching clothing.
 ## A loot container is a plain grid: Inventory.new(n, false).
 
 signal changed
 
 const HOTBAR_SIZE := 6
 const MAIN_SIZE := 30
-const EQUIP_SIZE := 4
+const EQUIP_SIZE := 6
 const EQUIP_START := HOTBAR_SIZE + MAIN_SIZE
 
-var slots: Array = []  # each: { "id": StringName, "qty": int } or null
+var slots: Array = []  # each: { "id": StringName, "qty": int, ...extra per-item state (e.g. "ammo") } or null
 var storage_size := 0  # slots that hold anything (hotbar + backpack, or the whole container)
 var player_layout := true
 
@@ -66,9 +67,21 @@ func space_for(id: StringName) -> int:
 	return n
 
 
+## Per-item state of a slot (everything except id / qty), e.g. {"ammo": 12} for a rifle.
+static func extra_of(s) -> Dictionary:
+	var e := {}
+	if s == null:
+		return e
+	for k in s:
+		if k != "id" and k != "qty":
+			e[k] = s[k]
+	return e
+
+
 ## Adds items, filling existing stacks first, then empty slots (backpack first for resources and clothing,
-## hotbar first for tools). Never touches equipment slots. Returns the amount that did not fit.
-func add_item(id: StringName, qty: int) -> int:
+## hotbar first for tools and weapons). Never touches equipment slots. Returns the amount that did not fit.
+## `extra` is per-item state copied into new slots of unstackable items (e.g. the rifle's loaded rounds).
+func add_item(id: StringName, qty: int, extra := {}) -> int:
 	var data: ItemData = Items.get_item(id)
 	if data == null or qty <= 0:
 		return qty
@@ -89,6 +102,8 @@ func add_item(id: StringName, qty: int) -> int:
 		if slots[i] == null:
 			var take: int = min(qty, data.max_stack)
 			slots[i] = {"id": id, "qty": take}
+			if data.max_stack == 1:
+				slots[i].merge(extra)
 			qty -= take
 			if qty == 0:
 				break
@@ -108,6 +123,25 @@ func take_from(i: int, qty: int) -> int:
 		slots[i] = null
 	changed.emit()
 	return n
+
+
+## Remove up to qty of `id` from storage (backpack first, then the belt). Returns the amount removed.
+func remove_item(id: StringName, qty: int) -> int:
+	var done := 0
+	var order := range(storage_size - 1, -1, -1)
+	for i in order:
+		if done >= qty:
+			break
+		var s = slots[i]
+		if s != null and s.id == id:
+			var n: int = min(qty - done, s.qty)
+			s.qty -= n
+			done += n
+			if s.qty <= 0:
+				slots[i] = null
+	if done > 0:
+		changed.emit()
+	return done
 
 
 func count(id: StringName) -> int:
@@ -158,7 +192,7 @@ func quick_add_from(src: Inventory, from: int) -> bool:
 	var s = src.slots[from]
 	if s == null:
 		return false
-	var left := add_item(s.id, s.qty)
+	var left := add_item(s.id, s.qty, extra_of(s))
 	if left == s.qty:
 		return false
 	src.slots[from] = null if left == 0 else {"id": s.id, "qty": left}

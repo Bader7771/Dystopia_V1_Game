@@ -12,8 +12,11 @@ extends Node3D
 @onready var player: PlayerController = get_parent()
 
 var pitch := 0.0
+var zoom := 1.0          ## FOV multiplier (aiming down sights)
+var sens_scale := 1.0    ## mouse sensitivity multiplier (aiming down sights)
 var _bob_t := 0.0
 var _dip := 0.0
+var _shake := 0.0
 
 
 func _ready() -> void:
@@ -25,7 +28,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Game.is_playing():
-		var s: float = InputSetup.mouse_sensitivity
+		var s: float = InputSetup.mouse_sensitivity * sens_scale
 		player.rotate_y(-event.screen_relative.x * s)
 		pitch = clampf(pitch - event.screen_relative.y * s, deg_to_rad(-88), deg_to_rad(88))
 		rotation.x = pitch
@@ -55,9 +58,18 @@ func _process(delta: float) -> void:
 	camera.position.y = sin(_bob_t * 2.0) * amp * 0.6 - _dip
 	camera.position.x = cos(_bob_t) * amp * 0.5
 	_dip = lerpf(_dip, 0.0, delta * 6.0)
+	# hurt shake
+	_shake = move_toward(_shake, 0.0, delta * 2.5)
+	camera.rotation = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.02
 
 	var want_fov := sprint_fov if player.is_sprinting and speed > player.walk_speed + 0.5 else base_fov
-	camera.fov = lerpf(camera.fov, want_fov, delta * 6.0)
+	camera.fov = lerpf(camera.fov, want_fov * zoom, delta * 10.0)
+
+
+## Camera jolt when the player is hit.
+func shake(amount: float) -> void:
+	_shake = clampf(_shake + amount, 0.0, 1.0)
+	_dip += amount * 0.04
 
 
 func _on_landed(impact: float) -> void:

@@ -3,6 +3,12 @@ extends Node
 
 const C := ItemData.Category
 const S := ItemData.Slot
+## Military clothing reuses the survivor's outfit meshes, recoloured (olive, black...).
+const OUTFIT_TINTS := {
+	&"military_helmet": Color(0.42, 0.46, 0.3), &"kevlar_vest": Color(0.3, 0.33, 0.25),
+	&"military_jacket": Color(0.5, 0.54, 0.36), &"camo_pants": Color(0.5, 0.52, 0.36),
+	&"combat_gloves": Color(0.2, 0.2, 0.2), &"combat_boots": Color(0.22, 0.2, 0.18),
+}
 
 var _items: Dictionary = {}
 
@@ -16,16 +22,102 @@ func _enter_tree() -> void:
 	_add(&"stone_pickaxe", "Stone Pickaxe", "A crude pick for breaking stone deposits into usable stone.", 1, C.TOOL)
 	_add(&"torch", "Torch", "A cloth-wrapped stick. Lights the way at night.", 1, C.LIGHT)
 
-	_clothing(&"shirt", "Worn T-Shirt", "A faded cotton T-shirt. Better than nothing against the wind.", S.SHIRT, "Outfit_shirt", 3)
-	_clothing(&"jacket", "Field Jacket", "A heavy canvas jacket with deep pockets and a flannel lining.", S.JACKET, "Outfit_jacket", 8)
-	_clothing(&"pants", "Denim Jeans", "Tough denim trousers. Protects your legs from thorns and cold.", S.LEGS, "Outfit_pants", 5)
-	_clothing(&"boots", "Leather Boots", "Sturdy leather boots. The island floor is rough on bare feet.", S.FEET, "Outfit_boots", 3)
+	_clothing(&"shirt", "Worn T-Shirt", "A faded cotton T-shirt. Better than nothing against the wind.", S.TORSO, "Outfit_shirt", 3)
+	_clothing(&"jacket", "Field Jacket", "A heavy canvas jacket with deep pockets and a flannel lining.", S.TORSO, "Outfit_jacket", 8, 0.04)
+	_clothing(&"pants", "Denim Jeans", "Tough denim trousers. Protects your legs from thorns and cold.", S.LEGS, "Outfit_pants", 5, 0.03)
+	_clothing(&"boots", "Leather Boots", "Sturdy leather boots. The island floor is rough on bare feet.", S.FEET, "Outfit_boots", 3, 0.02)
+	_clothing(&"leather_helmet", "Leather Helmet", "Layers of boiled hide stitched into a close cap. Softens blows to the head.", S.HEAD, "Outfit_helmet", 2, 0.1)
+	_clothing(&"hide_vest", "Hide Chest Armour", "A thick plate of hardened animal hide strapped over the chest. Stops claws and teeth.", S.CHEST, "Outfit_vest", 4, 0.18)
+	_clothing(&"leather_gloves", "Leather Gloves", "Rough leather gloves. Warm hands and a better grip on tools.", S.HANDS, "Outfit_gloves", 2, 0.03)
 
 	var beans := _add(&"canned_beans", "Canned Beans", "A dented tin of beans. Restores 30 food.\nDouble-click or select and left-click to eat.", 10, C.CONSUMABLE)
 	beans.restore = {"food": 30.0}
 	var bandage := _add(&"bandage", "Bandage", "A roll of coarse cloth. Restores 20 health.\nDouble-click or select and left-click to use.", 10, C.CONSUMABLE)
 	bandage.restore = {"health": 20.0}
 
+	# ---- weapons, ammunition and animal products (models: tools/blender/make_weapons.py)
+	var ak := _add(&"ak47", "AK-47", "A battered assault rifle. 30-round magazine, fires Rifle Ammo.\nDeadly, but every animal on the island hears it.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
+	var w := WeaponData.new()
+	w.kind = WeaponData.Kind.FIREARM
+	w.damage = 34.0; w.fire_interval = 0.105; w.automatic = true
+	w.ammo_item = &"rifle_ammo"; w.mag_size = 30
+	w.spread = 0.035; w.ads_spread = 0.004; w.move_spread = 0.05
+	w.recoil_climb = 0.016; w.recoil_yaw = 0.006; w.max_range = 280.0
+	w.noise_radius = 110.0; w.fire_sound = "ak_fire"
+	ak.weapon = w
+	_add(&"rifle_ammo", "Rifle Ammo", "Rifle cartridges for the AK-47. Rare and valuable.", 120, C.AMMO)
+	var bow := _add(&"bow", "Bow", "A hand-made ash bow with a sinew string. Quiet and reliable.\nHold LMB to draw, release to shoot. Arrows can be collected again.", 1, C.WEAPON)
+	w = WeaponData.new()
+	w.kind = WeaponData.Kind.BOW
+	w.damage = 48.0; w.ammo_item = &"arrow"; w.projectile_speed = 52.0
+	w.noise_radius = 9.0; w.fire_sound = "bow_release"
+	bow.weapon = w
+	_add(&"arrow", "Arrow", "A straight shaft with a knapped stone head and feather fletching.", 64, C.AMMO)
+	var spear := _add(&"spear", "Spear", "A long wooden shaft tipped with sharpened stone.\nLMB thrust · hold RMB and click to throw", 1, C.WEAPON)
+	w = WeaponData.melee(32.0, 3.1)
+	w.kind = WeaponData.Kind.SPEAR
+	w.throw_damage = 70.0; w.projectile_speed = 26.0; w.noise_radius = 7.0
+	spear.weapon = w
+	var meat := _add(&"raw_meat", "Raw Meat", "Fresh meat from a hunted animal. Best cooked; eaten raw it fills you but makes you a little sick.\nDouble-click or select and left-click to eat.", 20, C.CONSUMABLE)
+	meat.restore = {"food": 14.0, "health": -3.0}
+	_add(&"animal_hide", "Animal Hide", "A raw pelt. Used for crafting clothing and armour.", 100, C.RESOURCE)
+
+	# ---- military supply station loot (models: tools/blender/make_military_items.py)
+	var m4 := _add(&"m4", "M4 Carbine", "A scuffed military carbine with a quad-rail handguard. 30-round magazine, fires Rifle Ammo.\nAccurate and controllable, but loud.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
+	w = WeaponData.new()
+	w.kind = WeaponData.Kind.FIREARM
+	w.damage = 30.0; w.fire_interval = 0.092; w.automatic = true
+	w.ammo_item = &"rifle_ammo"; w.mag_size = 30
+	w.spread = 0.028; w.ads_spread = 0.003; w.move_spread = 0.045
+	w.recoil_climb = 0.012; w.recoil_yaw = 0.005; w.max_range = 280.0
+	w.noise_radius = 105.0; w.fire_sound = "m4_fire"
+	m4.weapon = w
+	var shotgun := _add(&"shotgun", "Pump Shotgun", "A pump-action 12 gauge with a worn walnut stock. 6 shells, 9 pellets per shot.\nDevastating up close, useless at range.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
+	w = WeaponData.new()
+	w.kind = WeaponData.Kind.FIREARM
+	w.damage = 13.0; w.pellets = 9; w.fire_interval = 0.85; w.automatic = false
+	w.ammo_item = &"shotgun_shells"; w.mag_size = 6
+	w.spread = 0.07; w.ads_spread = 0.055; w.move_spread = 0.03
+	w.recoil_climb = 0.045; w.recoil_yaw = 0.01; w.max_range = 45.0
+	w.noise_radius = 95.0; w.fire_sound = "shotgun_fire"; w.cycle_sound = "shotgun_pump"
+	shotgun.weapon = w
+	var revolver := _add(&"revolver", "Revolver", "A six-shot service revolver, blued steel gone grey with age. Fires 9mm Ammo.\nLMB fire · RMB aim · R reload", 1, C.WEAPON)
+	w = WeaponData.new()
+	w.kind = WeaponData.Kind.FIREARM
+	w.damage = 28.0; w.fire_interval = 0.32; w.automatic = false
+	w.ammo_item = &"pistol_ammo"; w.mag_size = 6
+	w.spread = 0.03; w.ads_spread = 0.008; w.move_spread = 0.04
+	w.recoil_climb = 0.03; w.recoil_yaw = 0.008; w.max_range = 120.0
+	w.noise_radius = 80.0; w.fire_sound = "revolver_fire"
+	revolver.weapon = w
+	_add(&"pistol_ammo", "9mm Ammo", "Pistol cartridges. Used by the Revolver.", 100, C.AMMO)
+	_add(&"shotgun_shells", "Shotgun Shells", "12 gauge buckshot shells. Used by the Pump Shotgun.", 64, C.AMMO)
+	_add(&"weapon_parts", "Weapon Parts", "Springs, pins and a bolt carrier salvaged from a military armoury.\nValuable for repairing and building firearms.", 20, C.RESOURCE)
+
+	_clothing(&"military_helmet", "Military Helmet", "A steel combat helmet with a cracked olive shell. Strong protection for the head.", S.HEAD, "Outfit_helmet", 2, 0.16)
+	_clothing(&"kevlar_vest", "Kevlar Vest", "A ballistic plate carrier, scuffed but intact. The best chest protection on the island.", S.CHEST, "Outfit_vest", 4, 0.28)
+	_clothing(&"military_jacket", "Military Jacket", "A camouflage field jacket with reinforced shoulders and elbows.", S.TORSO, "Outfit_jacket", 9, 0.07)
+	_clothing(&"camo_pants", "Camo Pants", "Rip-stop camouflage trousers with knee pads.", S.LEGS, "Outfit_pants", 6, 0.06)
+	_clothing(&"combat_gloves", "Combat Gloves", "Black tactical gloves with hard knuckles.", S.HANDS, "Outfit_gloves", 2, 0.05)
+	_clothing(&"combat_boots", "Combat Boots", "Heavy black military boots with steel toes.", S.FEET, "Outfit_boots", 4, 0.05)
+	for id in [&"military_helmet", &"kevlar_vest", &"military_jacket", &"camo_pants", &"combat_gloves", &"combat_boots"]:
+		_items[id].outfit_tint = OUTFIT_TINTS[id]
+
+	var small_kit := _add(&"small_medkit", "Small Medkit", "A compact first-aid kit: dressings, antiseptic, tape. Restores 40 health.\nDouble-click or select and left-click to use.", 5, C.CONSUMABLE)
+	small_kit.restore = {"health": 40.0}
+	var large_kit := _add(&"large_medkit", "Large Medkit", "A full military trauma kit. Restores 75 health.\nDouble-click or select and left-click to use.", 3, C.CONSUMABLE)
+	large_kit.restore = {"health": 75.0}
+	var pills := _add(&"painkillers", "Painkillers", "A bottle of military-issue painkillers. Restores 15 health.\nDouble-click or select and left-click to use.", 10, C.CONSUMABLE)
+	pills.restore = {"health": 15.0}
+
+	# melee values of the starting tools (they also hurt animals)
+	_items[&"stone_hatchet"].weapon = WeaponData.melee(22.0, 2.7, true)
+	_items[&"stone_pickaxe"].weapon = WeaponData.melee(20.0, 2.7, true)
+	_items[&"torch"].weapon = WeaponData.melee(9.0, 2.5)
+
+	for id in [&"ak47", &"bow", &"arrow", &"spear", &"rifle_ammo", &"raw_meat", &"animal_hide", &"m4", &"shotgun", &"revolver",
+			&"pistol_ammo", &"shotgun_shells", &"weapon_parts", &"small_medkit", &"large_medkit", &"painkillers"]:
+		_items[id].pickup_model = _items[id].held_model
 	_items[&"wood"].pickup_model = load("res://assets/models/survival/wood_pickup.glb")
 	_items[&"stone"].pickup_model = load("res://assets/models/survival/stone_pickup.glb")
 
@@ -47,11 +139,12 @@ func _add(id: StringName, nm: String, desc: String, stack: int, cat: int) -> Ite
 	return d
 
 
-func _clothing(id: StringName, nm: String, desc: String, slot: int, mesh: String, warmth: int) -> void:
+func _clothing(id: StringName, nm: String, desc: String, slot: int, mesh: String, warmth: int, armor := 0.0) -> void:
 	var d := _add(id, nm, desc, 1, C.CLOTHING)
 	d.equip_slot = slot
 	d.outfit_mesh = mesh
 	d.warmth = warmth
+	d.armor = armor
 
 
 func get_item(id: StringName) -> ItemData:

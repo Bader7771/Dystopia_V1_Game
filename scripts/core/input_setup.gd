@@ -15,6 +15,9 @@ const BINDINGS := {
 	"hotbar_1": [KEY_1], "hotbar_2": [KEY_2], "hotbar_3": [KEY_3],
 	"hotbar_4": [KEY_4], "hotbar_5": [KEY_5], "hotbar_6": [KEY_6],
 	"screenshot": [KEY_F12],
+	"reload": [KEY_R],
+	"inspect": [KEY_F],
+	"map": [KEY_M],
 }
 
 var mouse_sensitivity := 0.0022
@@ -33,3 +36,8 @@ func _enter_tree() -> void:
 		var mb := InputEventMouseButton.new()
 		mb.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("use", mb)
+	if not InputMap.has_action("aim"):    # aim down sights / spear throwing stance
+		InputMap.add_action("aim")
+		var rb := InputEventMouseButton.new()
+		rb.button_index = MOUSE_BUTTON_RIGHT
+		InputMap.action_add_event("aim", rb)

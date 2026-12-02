@@ -8,10 +8,10 @@ import math, os, random, struct, sys, wave
 
 SR = 44100
 out_dir = sys.argv[1] if len(sys.argv) > 1 else "assets/audio"
-os.makedirs(out_dir, exist_ok=True)
 
 
 def save(name, data, gain_db=-1.0):
+    os.makedirs(out_dir, exist_ok=True)
     peak = max(1e-9, max(abs(x) for x in data))
     g = (10 ** (gain_db / 20.0)) / peak
     with wave.open(os.path.join(out_dir, name + ".wav"), "wb") as w:
@@ -346,18 +346,21 @@ def wind_loop():
     return loop_crossfade(out, 3.0)
 
 
-for k in range(3):
-    save("axe_hit_%d" % k, axe_hit(100 + k))
-    save("pick_hit_%d" % k, pick_hit(200 + k))
-save("tree_crack", tree_crack())
-save("tree_fall", tree_fall())
-save("rock_break", rock_break())
-save("swing", swing(), -8.0)
-save("wrong_tool", wrong_tool(), -4.0)
-save("pickup_wood", pickup_wood(), -3.0)
-save("pickup_stone", pickup_stone(), -3.0)
-save("cloth", cloth_rustle(), -5.0)
-save("crate_open", crate_open(), -2.0)
-save("wake_breath", wake_breath(), -9.0)
-save("surf_loop", surf_loop(), -3.0)
-save("wind_loop", wind_loop(), -3.0)
+
+if __name__ == "__main__":   # tools/make_sounds_wildlife.py imports the helpers above
+    os.makedirs(out_dir, exist_ok=True)
+    for k in range(3):
+        save("axe_hit_%d" % k, axe_hit(100 + k))
+        save("pick_hit_%d" % k, pick_hit(200 + k))
+    save("tree_crack", tree_crack())
+    save("tree_fall", tree_fall())
+    save("rock_break", rock_break())
+    save("swing", swing(), -8.0)
+    save("wrong_tool", wrong_tool(), -4.0)
+    save("pickup_wood", pickup_wood(), -3.0)
+    save("pickup_stone", pickup_stone(), -3.0)
+    save("cloth", cloth_rustle(), -5.0)
+    save("crate_open", crate_open(), -2.0)
+    save("wake_breath", wake_breath(), -9.0)
+    save("surf_loop", surf_loop(), -3.0)
+    save("wind_loop", wind_loop(), -3.0)

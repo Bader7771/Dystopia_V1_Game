@@ -110,6 +110,9 @@ func _scatter(nm: String, meshes: Array, count: int, smin: float, smax: float, h
 		basis = Basis(Quaternion(Vector3.UP, up)) * basis
 		basis = basis.scaled(Vector3.ONE * s)
 		var mesh: Mesh = meshes[rng.randi_range(0, meshes.size() - 1)]
+		if map.keep_clear(x, z, 4.0 + s):
+			placed += 1      # counted but not placed: keeps every other prop exactly where it was
+			continue
 		var aabb := mesh.get_aabb()
 		var y := h - sink * aabb.size.y * s - aabb.position.y * s * 0.0
 		_place(parent, mesh, Transform3D(basis, Vector3(x, y, z)), collide)

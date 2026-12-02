@@ -104,6 +104,10 @@ void fragment() {
 	nrm = mix(nrm, dirt_n, w_dirt);
 	col = mix(col, forest, w_forest);
 	nrm = mix(nrm, forest_n, w_forest);
+	// roads and the gravel yard of the military monument (control alpha)
+	float w_road = smoothstep(0.15, 0.75, ctrl.a + (macro2 - 0.5) * 0.2);
+	col = mix(col, dirt * vec3(0.9, 0.88, 0.84), w_road);
+	nrm = mix(nrm, dirt_n, w_road);
 	float sand_edge = clamp(w_sand * 1.6 - (1.0 - dot(sand, vec3(0.33))) * 0.6, 0.0, 1.0);
 	col = mix(col, sand, sand_edge);
 	nrm = mix(nrm, sand_n, sand_edge);

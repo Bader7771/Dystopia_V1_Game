@@ -12,6 +12,15 @@ const SLOT_HOVER := Color(0.3, 0.29, 0.26, 0.8)
 const HEALTH := Color(0.74, 0.24, 0.2)
 const FOOD := Color(0.86, 0.58, 0.2)
 const WATER := Color(0.27, 0.58, 0.84)
+# inventory screen: muted grey, slightly see-through, square edges
+const INV_PANEL := Color(0.17, 0.17, 0.165, 0.78)
+const INV_PANEL_DARK := Color(0.1, 0.1, 0.098, 0.72)
+const INV_BORDER := Color(1, 1, 1, 0.09)
+const INV_SLOT := Color(0.06, 0.06, 0.058, 0.5)
+const INV_SLOT_HOVER := Color(0.25, 0.25, 0.24, 0.6)
+const SELECT := Color(0.86, 0.82, 0.72)
+const OK := Color(0.55, 0.68, 0.42)
+const BAD := Color(0.78, 0.36, 0.3)
 
 static var _title_font: FontVariation
 static var _body_font: FontVariation

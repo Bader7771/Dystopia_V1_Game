@@ -7,15 +7,22 @@ extends RefCounted
 
 const FP_SHADER := preload("res://shaders/fp_body.gdshader")
 const SHORTS := "Outfit_shorts"
-const PIECES := ["Outfit_shirt", "Outfit_jacket", "Outfit_pants", "Outfit_boots", SHORTS]
+const PIECES := ["Outfit_shirt", "Outfit_jacket", "Outfit_pants", "Outfit_boots", "Outfit_helmet", "Outfit_vest",
+	"Outfit_gloves", SHORTS]
 ## body mask channel hidden by each piece (R shirt, G jacket, B pants, A boots)
 const MASK := {
 	"Outfit_shirt": Vector4(1, 0, 0, 0), "Outfit_jacket": Vector4(0, 1, 0, 0),
 	"Outfit_pants": Vector4(0, 0, 1, 0), "Outfit_boots": Vector4(0, 0, 0, 1),
 }
+## clothes that carry their own mask (R = under the chest armour), hidden there while the armour is worn
+const UNDER_ARMOUR := ["Outfit_jacket", "Outfit_shirt"]
+const ARMOUR := "Outfit_vest"
 ## Worn look: shared with the icon renders (tools/blender/make_survival_assets.py CLOTH_TINT).
-const TINTS := {"Outfit_shirt": Color(0.86, 0.8, 0.68), SHORTS: Color(0.36, 0.33, 0.27)}
-const VIEW_HIDDEN := ["eyebrow", "low-poly", "short02", "outfit_pants", "outfit_boots", "outfit_shorts"]
+const TINTS := {"Outfit_shirt": Color(0.86, 0.8, 0.68), SHORTS: Color(0.36, 0.33, 0.27),
+	"Outfit_helmet": Color(0.38, 0.34, 0.3), "Outfit_vest": Color(0.62, 0.55, 0.45), "Outfit_gloves": Color(0.28, 0.25, 0.22)}
+## never drawn on the first-person arms (only the arms, hands, gloves and sleeves are)
+const VIEW_HIDDEN := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_pants", "outfit_boots", "outfit_shorts",
+	"outfit_helmet", "outfit_vest"]
 
 
 static func piece_of(mi: Node) -> String:
@@ -52,10 +59,14 @@ static func prepare(root: Node, clip_mode: int, shadow: int) -> void:
 				if src.normal_enabled and src.normal_texture:
 					m.set_shader_parameter("normal_tex", src.normal_texture)
 					m.set_shader_parameter("has_normal", true)
+				if src.roughness_texture:      # skin: glTF metallicRoughness (roughness in G)
+					m.set_shader_parameter("roughness_tex", src.roughness_texture)
+					m.set_shader_parameter("has_rough", true)
+					m.set_shader_parameter("specular", 0.5)
 				m.set_shader_parameter("alpha_cut", src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED)
 			if piece == SHORTS:
 				m.set_shader_parameter("roughness", 0.95)
-			m.set_shader_parameter("use_mask", mi.get_meta("is_body"))
+			m.set_shader_parameter("use_mask", mi.get_meta("is_body") or piece in UNDER_ARMOUR)
 			mi.set_surface_override_material(s, m)
 	apply(root, [])
 
@@ -63,10 +74,12 @@ static func prepare(root: Node, clip_mode: int, shadow: int) -> void:
 ## Show the pieces for the worn item ids.
 static func apply(root: Node, worn: Array) -> void:
 	var meshes := {}
+	var tints := {}
 	for id in worn:
 		var d: ItemData = Items.get_item(id)
 		if d and d.outfit_mesh != "":
 			meshes[d.outfit_mesh] = true
+			tints[d.outfit_mesh] = d.outfit_tint
 	var mask := Vector4.ZERO
 	for p in meshes:
 		mask += MASK.get(p, Vector4.ZERO)
@@ -82,6 +95,16 @@ static func apply(root: Node, worn: Array) -> void:
 		var piece: String = mi.get_meta("piece", "")
 		if piece != "":
 			mi.visible = visible.has(piece)
+			for s in mi.get_surface_override_material_count():
+				var tm := mi.get_surface_override_material(s) as ShaderMaterial
+				if tm:
+					tm.set_shader_parameter("recolor", tints.get(piece, Color.WHITE))
+			if piece in UNDER_ARMOUR:
+				var cut := Vector4(1, 0, 0, 0) if visible.has(ARMOUR) else Vector4.ZERO
+				for s in mi.get_surface_override_material_count():
+					var m := mi.get_surface_override_material(s) as ShaderMaterial
+					if m:
+						m.set_shader_parameter("hide_mask", cut)
 		elif mi.get_meta("is_body", false):
 			for s in mi.get_surface_override_material_count():
 				var m := mi.get_surface_override_material(s) as ShaderMaterial
@@ -89,7 +112,7 @@ static func apply(root: Node, worn: Array) -> void:
 					m.set_shader_parameter("hide_mask", mask)
 
 
-const HEAD_PARTS := ["eyebrow", "low-poly", "short02"]
+const HEAD_PARTS := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_helmet"]
 
 ## Hair / eyes / brows: keep their shadow but stop drawing them (camera about to enter the head).
 static func hide_head(root: Node) -> void:

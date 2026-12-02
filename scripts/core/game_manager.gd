@@ -1,11 +1,11 @@
 extends Node
-## Global game state: intro / play / inventory / paused, mouse capture ownership, the open loot container,
+## Global game state: intro / play / inventory / map / paused, mouse capture ownership, the open loot container,
 ## and the per-session world seed used by randomised scatter (rocks, loot).
 
 signal state_changed(new_state: int)
 signal notify(text: String, icon: Texture2D, kind: int)   ## HUD toast ("+20 Wood", "Inventory full", ...)
 
-enum State { LOADING, INTRO, PLAYING, INVENTORY, PAUSED }
+enum State { LOADING, INTRO, PLAYING, INVENTORY, PAUSED, DEAD, MAP }
 enum Note { GAIN, INFO, WARN }
 
 var state: int = State.LOADING
@@ -41,8 +41,10 @@ func set_state(s: int) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		State.INTRO:
 			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
-		State.INVENTORY, State.PAUSED, State.LOADING:
+		State.INVENTORY, State.PAUSED, State.LOADING, State.MAP:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		State.DEAD:
+			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
 	state_changed.emit(s)
 
 
@@ -63,16 +65,22 @@ func toast(text: String, icon: Texture2D = null, kind: int = Note.INFO) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if state == State.INTRO or state == State.LOADING:
+	if state == State.INTRO or state == State.LOADING or state == State.DEAD:
 		return
-	if event.is_action_pressed("inventory"):
-		if state == State.PLAYING:
+	if event.is_action_pressed("map"):
+		if state == State.PLAYING or state == State.INVENTORY:
+			set_state(State.MAP)
+		elif state == State.MAP:
+			set_state(State.PLAYING)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("inventory"):
+		if state == State.PLAYING or state == State.MAP:
 			set_state(State.INVENTORY)
 		elif state == State.INVENTORY:
 			set_state(State.PLAYING)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("pause"):
-		if state == State.INVENTORY or state == State.PAUSED:
+		if state == State.INVENTORY or state == State.PAUSED or state == State.MAP:
 			set_state(State.PLAYING)
 		elif state == State.PLAYING:
 			set_state(State.PAUSED)

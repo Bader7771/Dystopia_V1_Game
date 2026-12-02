@@ -153,6 +153,8 @@ func _try_place(cls: String, x: float, z: float, size_t: float) -> bool:
 	var r := maxf(aabb.size.x, aabb.size.z) * s * 0.5
 	if tree_grid.nearest(p, 2.0) < 0.45 + r:
 		return false
+	if map.monument_dist(p.x, p.z) < (0.5 if cls == "pebble" else 3.0) or (cls != "pebble" and map.road_at(p.x, p.z) > 0.3):
+		return false
 	if cls != "pebble" and not grid.is_free(p, r, 0.25):
 		return false
 	if cls == "pebble" and not grid.is_free(p, r * 0.5, 0.0):

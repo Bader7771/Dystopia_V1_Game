@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/player/player_camera.gd" id="2"]
@@ -6,6 +6,8 @@
 [ext_resource type="Script" path="res://scripts/player/player_body.gd" id="4"]
 [ext_resource type="Script" path="res://scripts/player/player_interaction.gd" id="5"]
 [ext_resource type="Script" path="res://scripts/player/equipment_manager.gd" id="6"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_controller.gd" id="7"]
+[ext_resource type="Script" path="res://scripts/crafting/crafting_queue.gd" id="8"]
 
 [sub_resource type="CapsuleShape3D" id="cap"]
 radius = 0.32
@@ -37,3 +39,9 @@ script = ExtResource("5")
 
 [node name="Equipment" type="Node" parent="."]
 script = ExtResource("6")
+
+[node name="Weapons" type="Node" parent="."]
+script = ExtResource("7")
+
+[node name="Crafting" type="Node" parent="."]
+script = ExtResource("8")

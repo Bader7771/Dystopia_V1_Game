@@ -2,10 +2,12 @@ class_name ItemData
 extends Resource
 ## Static definition of an item type.
 
-enum Category { RESOURCE, TOOL, LIGHT, CLOTHING, CONSUMABLE }
-enum Slot { NONE = -1, SHIRT = 0, JACKET = 1, LEGS = 2, FEET = 3 }
+enum Category { RESOURCE, TOOL, LIGHT, CLOTHING, CONSUMABLE, WEAPON, AMMO }
+## Equipment slots. Shirts and jackets share the TORSO slot (one top at a time); CHEST is worn armour.
+enum Slot { NONE = -1, HEAD = 0, CHEST = 1, TORSO = 2, HANDS = 3, LEGS = 4, FEET = 5 }
 
-const SLOT_NAMES := ["SHIRT", "JACKET", "LEGS", "FEET"]
+const SLOT_NAMES := ["HEAD", "CHEST", "TORSO", "HANDS", "LEGS", "FEET"]
+const SLOT_LABELS := ["Head", "Chest armour", "Jacket / shirt", "Gloves", "Pants", "Boots"]
 
 @export var id: StringName
 @export var display_name: String
@@ -18,17 +20,22 @@ const SLOT_NAMES := ["SHIRT", "JACKET", "LEGS", "FEET"]
 @export var equip_slot: int = Slot.NONE  ## Clothing: which equipment slot it goes in.
 @export var outfit_mesh: String = ""  ## Clothing: name of the survivor mesh it shows (e.g. "Outfit_jacket").
 @export var warmth := 0  ## Clothing: shown on the item card.
+@export var armor := 0.0  ## Clothing: fraction of incoming damage it absorbs (summed over worn pieces, capped).
+@export var outfit_tint := Color(1, 1, 1)  ## Clothing: colour multiplied over the outfit mesh (military recolours).
 @export var restore := {}  ## Consumable: {"health": 15, "food": 30, "water": 0}
+@export var weapon: WeaponData  ## Tools and weapons: how it fights (see WeaponController).
 
 
 func category_name() -> String:
 	match category:
 		Category.TOOL: return "Tool"
 		Category.LIGHT: return "Light Source"
-		Category.CLOTHING: return "Clothing · " + SLOT_NAMES[equip_slot].capitalize() if equip_slot >= 0 else "Clothing"
+		Category.CLOTHING: return "Clothing · " + SLOT_LABELS[equip_slot] if equip_slot >= 0 else "Clothing"
 		Category.CONSUMABLE: return "Consumable"
+		Category.WEAPON: return "Weapon"
+		Category.AMMO: return "Ammunition"
 	return "Resource"
 
 
 func is_holdable() -> bool:
-	return category == Category.TOOL or category == Category.LIGHT
+	return category == Category.TOOL or category == Category.LIGHT or category == Category.WEAPON

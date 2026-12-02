@@ -149,6 +149,8 @@ func _scatter_trees() -> void:
 			var s := rng.randf_range(0.8, 1.25)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.1), s))
 			var pos := Vector3(x, h - 0.25, z)
+			if map.keep_clear(x, z, 7.0):
+				continue
 			var key := "%s%d_%d_%d" % ["p" if is_pine else "f", vi, int(floor(x / TREE_CHUNK)), int(floor(z / TREE_CHUNK))]
 			if not buckets.has(key):
 				buckets[key] = {"mesh": meshes[vi], "xf": [], "records": []}
@@ -251,8 +253,12 @@ func _scatter_grass() -> void:
 						continue
 					var s := rng.randf_range(0.7, 1.15)
 					var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, 1.0, s))
+					var cc := Color(0.5 * float(rng.randi_range(0, 1)) + rng.randf_range(-0.02, 0.02), clampf(v + rng.randf_range(-0.2, 0.2), 0.0, 1.0), rng.randf_range(0.7, 1.15) * (1.0 + (1.0 - f) * 0.15), 0)
+					# overgrown but trodden: thin on the road and the gravel yard, none under the buildings
+					if map.road_at(x, z) > rng.randf() * 1.15 or MilitaryMonument.blocks_grass(x, z):
+						continue
 					xfs.append(Transform3D(basis, Vector3(x, h - 0.04, z)))
-					custom.append(Color(0.5 * float(rng.randi_range(0, 1)) + rng.randf_range(-0.02, 0.02), clampf(v + rng.randf_range(-0.2, 0.2), 0.0, 1.0), rng.randf_range(0.7, 1.15) * (1.0 + (1.0 - f) * 0.15), 0))
+					custom.append(cc)
 			if xfs.size() > 0:
 				total += xfs.size()
 				_make_multimesh("Grass_%d_%d" % [cx, cz], mesh, xfs, 0.0, 56.0, false, custom)
@@ -280,9 +286,12 @@ func _scatter_ferns() -> void:
 			var vi := rng.randi_range(0, fern_meshes.size() - 1)
 			var s := rng.randf_range(0.9, 1.7)
 			var key := "%d_%d_%d" % [vi, int(floor(x / TREE_CHUNK)), int(floor(z / TREE_CHUNK))]
+			var fxf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s), Vector3(x, h - 0.05, z))
+			if map.keep_clear(x, z, 3.0):
+				continue
 			if not buckets.has(key):
 				buckets[key] = {"mesh": fern_meshes[vi], "xf": []}
-			buckets[key].xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s), Vector3(x, h - 0.05, z)))
+			buckets[key].xf.append(fxf)
 	for key in buckets:
 		_make_multimesh("Ferns_" + key, buckets[key].mesh, buckets[key].xf, 0.0, 55.0, false)
 
@@ -335,8 +344,11 @@ func _scatter_saplings() -> void:
 			var vi := rng.randi_range(0, 1)
 			var s := rng.randf_range(0.5, 1.3)
 			var key := "%d_%d_%d" % [vi, int(floor(x / TREE_CHUNK)), int(floor(z / TREE_CHUNK))]
+			var sxf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s), Vector3(x, h - 0.1, z))
+			if map.keep_clear(x, z, 5.0):
+				continue
 			if not buckets.has(key):
 				buckets[key] = {"mesh": kinds[vi], "xf": []}
-			buckets[key].xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s), Vector3(x, h - 0.1, z)))
+			buckets[key].xf.append(sxf)
 	for key in buckets:
 		_make_multimesh("Saplings_" + key, buckets[key].mesh, buckets[key].xf, 0.0, 140.0, true)

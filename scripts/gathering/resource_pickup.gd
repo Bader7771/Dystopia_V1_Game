@@ -8,15 +8,17 @@ const LAYER := 4   # physics layer 3: pickups (the player does not collide with 
 
 var item_id: StringName
 var amount := 0
+var extra := {}          ## per-item data that must survive being dropped (e.g. rounds in a rifle magazine)
 var _model: Node3D
 var _settle_t := 0.0
 var _taken := false
 
 
-static func create(id: StringName, qty: int) -> ResourcePickup:
+static func create(id: StringName, qty: int, p_extra := {}) -> ResourcePickup:
 	var p := ResourcePickup.new()
 	p.item_id = id
 	p.amount = qty
+	p.extra = p_extra
 	return p
 
 
@@ -46,6 +48,16 @@ func _ready() -> void:
 			if item_id == &"stone":   # same broken granite look as the deposits it came from
 				(mi as MeshInstance3D).material_overlay = load("res://scripts/gathering/granite_overlay.tres")
 	else:
+		# no 3D model (clothing, consumables): a small upright card with the item icon
+		if d and d.icon:
+			var sp := Sprite3D.new()
+			sp.texture = d.icon
+			sp.pixel_size = 0.0016
+			sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+			sp.shaded = true
+			sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+			sp.position.y = 0.2
+			add_child(sp)
 		shape.size = Vector3(0.3, 0.2, 0.3)
 		var cs2 := CollisionShape3D.new()
 		cs2.shape = shape
@@ -85,7 +97,7 @@ func interact_prompt() -> String:
 func interact(who: PlayerInteraction) -> void:
 	if _taken:
 		return
-	var got := who.give(item_id, amount)
+	var got := who.give(item_id, amount, extra)
 	if got <= 0:
 		return
 	amount -= got

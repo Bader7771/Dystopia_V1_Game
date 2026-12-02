@@ -1,0 +1,43 @@
+class_name Recipe
+extends RefCounted
+## One crafting blueprint: what it makes, what it costs, how long one batch takes.
+
+var output: StringName
+var amount := 1                 ## items produced per craft
+var cost := {}                  ## item id -> quantity per craft
+var time := 3.0                 ## seconds per craft
+var group := ""                 ## list section: Tools, Weapons, Clothing, Medical
+
+
+func _init(p_output: StringName = &"", p_cost := {}, p_time := 3.0, p_amount := 1, p_group := "") -> void:
+	output = p_output
+	cost = p_cost
+	time = p_time
+	amount = p_amount
+	group = p_group
+
+
+## How many times this can be crafted from what `inv` holds.
+func max_crafts(inv: Inventory) -> int:
+	var n := 999
+	for id in cost:
+		n = mini(n, inv.count(id) / int(cost[id]))
+	return n
+
+
+## Every recipe in the game, in display order.
+static func all() -> Array[Recipe]:
+	return [
+		Recipe.new(&"stone_hatchet", {&"wood": 50, &"stone": 25}, 6.0, 1, "Tools"),
+		Recipe.new(&"stone_pickaxe", {&"wood": 50, &"stone": 40}, 6.0, 1, "Tools"),
+		Recipe.new(&"torch", {&"wood": 10, &"cloth": 5}, 3.0, 1, "Tools"),
+		Recipe.new(&"spear", {&"wood": 60, &"stone": 10}, 6.0, 1, "Weapons"),
+		Recipe.new(&"bow", {&"wood": 80, &"cloth": 15}, 10.0, 1, "Weapons"),
+		Recipe.new(&"arrow", {&"wood": 12, &"stone": 5}, 4.0, 4, "Weapons"),
+		Recipe.new(&"leather_helmet", {&"animal_hide": 4, &"cloth": 4}, 8.0, 1, "Clothing"),
+		Recipe.new(&"hide_vest", {&"animal_hide": 10, &"cloth": 6}, 12.0, 1, "Clothing"),
+		Recipe.new(&"leather_gloves", {&"animal_hide": 3, &"cloth": 2}, 6.0, 1, "Clothing"),
+		Recipe.new(&"shirt", {&"cloth": 15}, 6.0, 1, "Clothing"),
+		Recipe.new(&"pants", {&"cloth": 25}, 8.0, 1, "Clothing"),
+		Recipe.new(&"bandage", {&"cloth": 6}, 3.0, 1, "Medical"),
+	]

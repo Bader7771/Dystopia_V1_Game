@@ -3,6 +3,7 @@ extends CanvasLayer
 
 var hud: HUD
 var inventory_ui: InventoryUI
+var map_ui: MapUI
 
 
 func _ready() -> void:
@@ -17,6 +18,9 @@ func _ready() -> void:
 	inventory_ui = InventoryUI.new()
 	add_child(inventory_ui)
 	inventory_ui.setup(interaction)
+	map_ui = MapUI.new()
+	add_child(map_ui)
+	map_ui.setup(get_parent().get_node("World"))
 	for b in inventory_ui.find_children("*", "Button", true, false):
 		(b as Button).focus_mode = Control.FOCUS_NONE
 	var loading := get_node_or_null("Loading")
@@ -34,3 +38,7 @@ func _on_state(s: int) -> void:
 		inventory_ui.open()
 	else:
 		inventory_ui.close()
+	if s == Game.State.MAP:
+		map_ui.open()
+	else:
+		map_ui.close()

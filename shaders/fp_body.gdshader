@@ -2,7 +2,7 @@ shader_type spatial;
 // Character material with model-space clipping and a clothing mask.
 // clip_mode 0 = full body, 1 = full body minus everything within 0.38 m of the camera (camera at the eyes
 //           during the wake-up; works in any pose, back faces hidden so no cut surfaces show),
-//           2 = arms only (first-person viewmodel).
+//           2 = arms only (first-person viewmodel, own FOV, drawn in front of the world).
 // The body mesh carries a vertex colour mask (R shirt, G jacket, B pants, A boots): skin under worn clothes
 // is discarded so it cannot poke through.
 render_mode cull_disabled, depth_draw_opaque, diffuse_burley;
@@ -11,12 +11,19 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap;
 uniform bool has_normal = false;
 uniform vec4 albedo_color : source_color = vec4(1.0);
+uniform vec4 recolor : source_color = vec4(1.0);   // military clothing: desaturate, then tint (white = off)
 uniform float roughness = 0.85;
+uniform sampler2D roughness_tex : hint_roughness_g, filter_linear_mipmap;
+uniform bool has_rough = false;      // skin: per-pixel roughness (oily forehead / scalp, matte palms)
+uniform float specular = 0.35;
 uniform int clip_mode = 0;
 uniform bool alpha_cut = false;
 uniform bool use_mask = false;
 uniform vec4 hide_mask = vec4(0.0);
 uniform float uv_scale = 1.0;
+global uniform float viewmodel_fov;
+
+#include "res://shaders/viewmodel_inc.gdshaderinc"
 
 varying vec3 mpos;
 varying vec4 vmask;
@@ -24,6 +31,12 @@ varying vec4 vmask;
 void vertex() {
 	mpos = VERTEX;
 	vmask = use_mask ? COLOR : vec4(0.0);
+	if (clip_mode == 2) {
+		VIEWMODEL_PROJECT   // first-person arms share the item projection (see viewmodel.gdshader)
+	} else {
+		// writing POSITION in one branch turns off Godot's own projection for every branch
+		POSITION = PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0));
+	}
 }
 
 void fragment() {
@@ -35,10 +48,14 @@ void fragment() {
 	}
 	if (use_mask && dot(vmask, hide_mask) > 0.5) discard;
 	vec4 a = texture(albedo_tex, UV * uv_scale) * albedo_color;
+	if (recolor.r < 0.999 || recolor.g < 0.999 || recolor.b < 0.999) {
+		float l = dot(a.rgb, vec3(0.3, 0.55, 0.15));
+		a.rgb = clamp(vec3(l) * recolor.rgb * 2.2, 0.0, 1.0);
+	}
 	if (alpha_cut && a.a < 0.5) discard;
 	ALBEDO = FRONT_FACING ? a.rgb : a.rgb * 0.6;
-	ROUGHNESS = roughness;
-	SPECULAR = 0.35;
+	ROUGHNESS = has_rough ? texture(roughness_tex, UV * uv_scale).g : roughness;
+	SPECULAR = specular;
 	if (has_normal) {
 		NORMAL_MAP = texture(normal_tex, UV * uv_scale).rgb;
 	}

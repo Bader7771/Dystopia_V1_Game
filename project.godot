@@ -39,3 +39,10 @@ anti_aliasing/quality/use_debanding=true
 scaling_3d/mode=2
 scaling_3d/scale=0.8
 environment/defaults/default_clear_color=Color(0.55, 0.63, 0.7, 1)
+
+[shader_globals]
+
+viewmodel_fov={
+"type": "float",
+"value": 60.0
+}

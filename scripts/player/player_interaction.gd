@@ -1,13 +1,14 @@
 class_name PlayerInteraction
 extends Node
 ## Owns the player's inventory and the active hotbar slot; shows the selected item in hand.
-## Also what the player aims at (crosshair ray): resource info, tool hits, and E to interact with pickups
-## and crates. All items enter the inventory through give(), which also drives the HUD notifications.
+## Also what the player aims at (crosshair ray): resource info, gathering hits (called by WeaponController when a
+## tool swing connects), and E to interact with pickups, crates and carcasses. All items enter the inventory through
+## give(), which also drives the HUD notifications.
 
 signal hotbar_changed(index: int)
 signal target_changed
 
-const RAY_MASK := 1 | ResourcePickup.LAYER
+const RAY_MASK := 1 | ResourcePickup.LAYER | 16   # world, pickups, creatures (carcasses)
 const INFO_REACH := 4.0     ## show name / health of a resource
 const HIT_REACH := 2.7      ## tool swings connect (from the eyes)
 const USE_REACH := 2.8      ## E on pickups / crates
@@ -59,9 +60,6 @@ func _physics_process(delta: float) -> void:
 		_set_target(null, null, 0.0)
 		return
 	_scan()
-	# hold the mouse button to keep swinging
-	if Input.is_action_pressed("use") and body.can_swing():
-		_swing()
 
 
 func select_slot(i: int) -> void:
@@ -102,7 +100,8 @@ func _scan() -> void:
 	if res and not res.alive:
 		res = null
 	var inter: Node = null
-	if col is Node and col.has_method("interact") and dist <= USE_REACH:
+	if col is Node and col.has_method("interact") and dist <= USE_REACH \
+			and (not col.has_method("can_interact") or col.can_interact()):
 		inter = col
 	_set_target(res, inter, dist)
 
@@ -116,51 +115,58 @@ func _set_target(res: ResourceNode, inter: Node, dist: float) -> void:
 		target_changed.emit()
 
 
-# ---------------------------------------------------------------- tools
+# ---------------------------------------------------------------- gathering
 
-func _swing() -> void:
-	var tool := body.held_item()
-	if not body.play_swing():
-		return
-	Sfx.play("swing", -10.0, 0.12)
-	await get_tree().create_timer(PlayerBody.SWING_HIT_AT, false).timeout
-	if Game.is_playing() and body.held_item() == tool:
-		_resolve_hit(tool)
-
-
-func _resolve_hit(tool: StringName) -> void:
-	var hit := _ray(HIT_REACH)
-	if hit.is_empty():
-		return
+## A tool swing connected (WeaponController): chop / mine the resource under the crosshair.
+## Returns true if a resource node took the hit.
+func gather_hit(tool: StringName, hit: Dictionary, dmg_range: Vector2) -> bool:
 	var cam_pos := player.head.camera.global_position
 	var res := ResourceNode.from_hit(hit.collider, hit.shape)
-	if res and res.alive:
-		if res.tool == tool:
-			var dmg := randf_range(19.0, 26.0)
-			res.hit(dmg, hit.position, hit.normal, cam_pos)
-			target_changed.emit()
-		else:
-			Sfx.play_at("wrong_tool", hit.position, -4.0)
-			if _wrong_tool_t <= 0.0:
-				_wrong_tool_t = 2.5
-				var need: ItemData = Items.get_item(res.tool)
-				Game.toast("Requires a %s" % need.display_name, need.icon, Game.Note.WARN)
-	elif not (hit.collider is ResourcePickup):
-		Sfx.play_at("wrong_tool", hit.position, -9.0)
+	if res == null or not res.alive:
+		return false
+	if res.tool == tool:
+		res.hit(randf_range(dmg_range.x, dmg_range.y), hit.position, hit.normal, cam_pos)
+		target_changed.emit()
+	else:
+		Sfx.play_at("wrong_tool", hit.position, -4.0)
+		if _wrong_tool_t <= 0.0:
+			_wrong_tool_t = 2.5
+			var need: ItemData = Items.get_item(res.tool)
+			Game.toast("Requires a %s" % need.display_name, need.icon, Game.Note.WARN)
+	return true
 
 
 # ---------------------------------------------------------------- items
 
 ## Put items into the inventory with a HUD notification. Returns how many were taken (0 if full).
-func give(id: StringName, qty: int) -> int:
+func give(id: StringName, qty: int, extra := {}) -> int:
 	var d: ItemData = Items.get_item(id)
-	var left := inventory.add_item(id, qty)
+	var left := inventory.add_item(id, qty, extra)
 	var got := qty - left
 	if got > 0:
 		Game.toast("+%d %s" % [got, d.display_name] if d.max_stack > 1 else "+ %s" % d.display_name, d.icon, Game.Note.GAIN)
 	if left > 0:
 		Game.toast("Inventory full", null, Game.Note.WARN)
 	return got
+
+
+## Drop `qty` (all if <= 0) of slot i of `inv` in front of the player as a pickup.
+func drop(inv: Inventory, i: int, qty := 0) -> bool:
+	var s = inv.get_slot(i)
+	if s == null:
+		return false
+	var n: int = s.qty if qty <= 0 else mini(qty, s.qty)
+	var extra := Inventory.extra_of(s)
+	var id: StringName = s.id
+	inv.take_from(i, n)
+	var pk := ResourcePickup.create(id, n, extra)
+	get_tree().current_scene.add_child(pk)
+	var cam := player.head.camera
+	var fwd := -player.global_basis.z
+	pk.global_position = cam.global_position + fwd * 0.7 + Vector3.DOWN * 0.35
+	pk.linear_velocity = fwd * 2.2 + Vector3.UP * 1.2
+	Sfx.play("cloth", -6.0)
+	return true
 
 
 ## Eat / use a consumable from slot i.

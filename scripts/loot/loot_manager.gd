@@ -5,12 +5,16 @@ extends Node3D
 ##   camp   - beside the two abandoned camps      hill   - stashed next to boulders and cliffs
 ## Every clothing piece is guaranteed in one of the four crates closest to the wake-up beach; the rest is random
 ## (per-session seed), so no two crates hold the same things.
+## Weapons: a spear and a bow with arrows are guaranteed in crates a short walk inland; the AK-47 is rare - one is
+## guaranteed in the most remote crate (a hill stash or the far camp) with a partly loaded magazine and spare ammo,
+## anything else comes from (low-weight) random rolls.
 
 ## id, weight, min qty, max qty
 const POOL := [
 	[&"shirt", 9, 1, 1], [&"jacket", 6, 1, 1], [&"pants", 8, 1, 1], [&"boots", 8, 1, 1],
 	[&"canned_beans", 14, 1, 3], [&"bandage", 12, 1, 2], [&"cloth", 12, 6, 20],
 	[&"metal", 6, 10, 35], [&"torch", 5, 1, 1],
+	[&"arrow", 8, 5, 12], [&"spear", 4, 1, 1], [&"bow", 3, 1, 1], [&"rifle_ammo", 2, 12, 30], [&"ak47", 1, 1, 1],
 ]
 const CLOTHING := [&"shirt", &"jacket", &"pants", &"boots"]
 
@@ -75,7 +79,7 @@ func _ok(x: float, z: float) -> bool:
 	if not map.is_inside(x, z, 20.0):
 		return false
 	var h := map.height_at(x, z)
-	if h < 1.5 or map.normal_at(x, z).y < 0.9 or map.wake_dist(x, z) < 6.0:
+	if h < 1.5 or map.normal_at(x, z).y < 0.9 or map.wake_dist(x, z) < 6.0 or map.keep_clear(x, z, 8.0):
 		return false
 	var p := Vector3(x, h, z)
 	return tree_grid.nearest(p, 2.0) > 1.2 and grid.is_free(p, 0.6, 0.4)
@@ -164,7 +168,28 @@ func _fill_loot() -> void:
 			if have.has(e[0]):
 				continue
 			have[e[0]] = true
-			c.inventory.add_item(e[0], rng.randi_range(e[2], e[3]))
+			c.inventory.add_item(e[0], rng.randi_range(e[2], e[3]), _extra(e[0]))
+	# guaranteed weapons
+	if by_dist.size() >= 3:
+		(by_dist[1] as LootContainer).inventory.add_item(&"spear", 1)
+		var bow_crate: LootContainer = by_dist[mini(4, by_dist.size() - 2)]
+		bow_crate.inventory.add_item(&"bow", 1)
+		bow_crate.inventory.add_item(&"arrow", rng.randi_range(8, 14))
+		var far: LootContainer = by_dist[by_dist.size() - 1]
+		for c in by_dist:
+			if c.location_kind == "hill" or c.location_kind == "camp":
+				if map.wake_dist(c.global_position.x, c.global_position.z) > map.wake_dist(far.global_position.x, far.global_position.z) * 0.7:
+					far = c
+		if far.inventory.count(&"ak47") == 0:
+			far.inventory.add_item(&"ak47", 1, _extra(&"ak47"))
+		far.inventory.add_item(&"rifle_ammo", rng.randi_range(20, 40))
+		print("[Loot] rifle stash: %s crate at %s" % [far.location_kind, str(far.global_position.round())])
+
+
+func _extra(id: StringName) -> Dictionary:
+	if id == &"ak47":
+		return {"ammo": rng.randi_range(6, 18)}
+	return {}
 
 
 func _roll() -> Array:

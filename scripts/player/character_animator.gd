@@ -67,7 +67,8 @@ func update(delta: float, speed: float, fwd_sign: float, on_floor: bool, crouchi
 	hold_blend = _blend_hold
 	var stride := lerpf(1.55, 2.3, _blend_run)
 	phase += fwd_sign * speed * delta * TAU / stride
-	body_pose = _solve(_body_rotations(pitch), {})
+	last_rotations = _body_rotations(pitch)
+	body_pose = _solve(last_rotations, {})
 	view_pose = _solve(_view_rotations(), _view_targets())
 
 
@@ -159,6 +160,39 @@ func _solve(R: Dictionary, targets: Dictionary) -> Dictionary:
 		total[b] = tot
 		out[b] = _rest[b] * (_grest[b].inverse() * r * _grest[b])
 	return out
+
+
+## Full-body pose with both hands IK'd to skeleton-space targets (NPCs holding a long gun): `R` gives the rest of
+## the body (e.g. the locomotion from update()), "right" / "left" are the wrist targets.
+func solve_two_hands(R: Dictionary, right: Vector3, left: Vector3) -> Dictionary:
+	var aims := {
+		# _two_bone bends the elbow AWAY from its pole: these put the elbows down and out to the sides
+		"r": _two_bone(_gpos["upperarm_r"], right, _len["upperarm_r"], _len["lowerarm_r"], Vector3(0.6, 1.0, 0.25)),
+		"l": _two_bone(_gpos["upperarm_l"], left, _len["upperarm_l"], _len["lowerarm_l"], Vector3(-0.6, 1.0, 0.25)),
+	}
+	var total := {}
+	var out := {}
+	for b in BONES:
+		if not _idx.has(b):
+			continue
+		var parent_total: Quaternion = total.get(_parent[b], Quaternion.IDENTITY)
+		var r: Quaternion = R.get(b, Quaternion.IDENTITY)
+		var side: String = b.right(1)
+		if b.begins_with("upperarm_"):
+			r = parent_total.inverse() * Quaternion(_rest_dir[b], aims[side].upper)
+		elif b.begins_with("lowerarm_"):
+			var fore: Vector3 = aims[side].fore
+			r = parent_total.inverse() * Quaternion(fore, -1.35 if side == "r" else 1.35) * Quaternion(_rest_dir[b], fore)
+		elif b.begins_with("hand_"):
+			r = _rx(-0.2)
+		var tot := parent_total * r
+		total[b] = tot
+		out[b] = _rest[b] * (_grest[b].inverse() * r * _grest[b])
+	return out
+
+
+## Model-space rotation deltas of the last update() (legs / torso locomotion), for solve_two_hands().
+var last_rotations := {}
 
 
 ## Returns absolute aim directions for upper and fore arm so the wrist reaches target.

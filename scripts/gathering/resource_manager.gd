@@ -72,7 +72,7 @@ func _try_deposit(parent: Node3D, x: float, z: float, hmin: float) -> bool:
 	if h < hmin or h > 62.0 or not map.is_inside(x, z, 20.0):
 		return false
 	var n := map.normal_at(x, z)
-	if n.y < 0.8 or map.wake_dist(x, z) < 12.0 or Vector2(x, z).distance_to(IslandMap.SPAWN) < 9.0:
+	if n.y < 0.8 or map.wake_dist(x, z) < 12.0 or Vector2(x, z).distance_to(IslandMap.SPAWN) < 9.0 or map.keep_clear(x, z, 6.0):
 		return false
 	var size := rng.randf()
 	var radius := lerpf(0.9, 1.3, size)

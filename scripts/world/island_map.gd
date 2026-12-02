@@ -10,11 +10,19 @@ const SEA_LEVEL := 0.0
 const SPAWN := Vector2(38.0, 62.0)
 const SPAWN_CLEARING_RADIUS := 16.0   # the old camp clearing (campfire) around SPAWN
 const WAKE_CLEAR_RADIUS := 9.0         # kept free of trees / rocks around the beach where the player wakes up
+## Abandoned Military Supply Station: centre and half extents (x, z) of its levelled yard, in the open east meadow.
+const MONUMENT := Vector2(130.0, 34.0)
+const MONUMENT_HALF := Vector2(30.0, 26.0)
+const MONUMENT_FADE := 14.0             # metres over which the levelled pad blends back into the hills
+## Dirt road from the monument's west gate to the old campfire clearing.
+const ROAD := [Vector2(98.0, 35.5), Vector2(88.0, 39.0), Vector2(76.0, 45.0), Vector2(64.0, 51.0), Vector2(53.0, 56.5)]
+const ROAD_HALF_WIDTH := 1.8
 
 var heights := PackedFloat32Array()
 var forest := PackedFloat32Array()   # 0..1 per sample
 var variation := PackedFloat32Array()  # 0..1, grass tint / patch variation
 var dirt := PackedFloat32Array()     # 0..1 dirt patches
+var road := PackedFloat32Array()     # 0..1 road / gravel yard (terrain shader: control alpha)
 
 var _coast := FastNoiseLite.new()
 var _hills := FastNoiseLite.new()
@@ -24,6 +32,7 @@ var _forest := FastNoiseLite.new()
 var _var := FastNoiseLite.new()
 var _warp := FastNoiseLite.new()
 var _spawn_h := 0.0
+var monument_height := 0.0           ## ground level of the levelled monument yard
 
 ## Where the survivor wakes up: on the grass just above a beach, and the direction to the sea.
 var wake_spot := Vector2.ZERO
@@ -43,10 +52,12 @@ func _init(seed_value: int = 1337) -> void:
 func generate() -> void:
 	var t0 := Time.get_ticks_msec()
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
+	monument_height = snappedf(_raw_height(MONUMENT.x, MONUMENT.y), 0.05)
 	heights.resize(N * N)
 	forest.resize(N * N)
 	variation.resize(N * N)
 	dirt.resize(N * N)
+	road.resize(N * N)
 	for j in N:
 		var z := float(j - HALF)
 		for i in N:
@@ -64,6 +75,7 @@ func generate() -> void:
 			forest[k] = f
 			variation[k] = clamp(_var.get_noise_2d(x, z) * 0.9 + 0.5, 0.0, 1.0)
 			dirt[k] = smoothstep(0.42, 0.62, _detail.get_noise_2d(x * 0.8 + 500.0, z * 0.8))
+			road[k] = _road_mask(x, z)
 	_find_wake_spot()
 	_clear_forest_around(wake_spot, WAKE_CLEAR_RADIUS + 4.0, 12.0)
 	print("[IslandMap] generated in %d ms, wake spot %s" % [Time.get_ticks_msec() - t0, str(wake_spot)])
@@ -146,7 +158,73 @@ func _shaped_height(x: float, z: float) -> float:
 	# flatten a clearing around the spawn point
 	var d := Vector2(x, z).distance_to(SPAWN)
 	var t := smoothstep(SPAWN_CLEARING_RADIUS + 10.0, SPAWN_CLEARING_RADIUS - 6.0, d)
-	return lerpf(h, lerpf(h, _spawn_h, 0.85), t)
+	h = lerpf(h, lerpf(h, _spawn_h, 0.85), t)
+	# level the monument yard (exactly flat inside, blended out over MONUMENT_FADE)
+	var dm := monument_dist(x, z)
+	if dm < MONUMENT_FADE:
+		h = lerpf(h, monument_height, smoothstep(MONUMENT_FADE, 0.0, dm))
+	# ease the road's cross-slope a little
+	var rd := _road_dist(x, z)
+	if rd < 4.0:
+		h = lerpf(h, _road_level(x, z, h), smoothstep(4.0, 1.0, rd) * 0.5)
+	return h
+
+
+## Distance (m, xz) from the monument's levelled yard rectangle (0 inside).
+func monument_dist(x: float, z: float) -> float:
+	var q := (Vector2(x, z) - MONUMENT).abs() - MONUMENT_HALF
+	return Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length()
+
+
+## True if (x, z) is on the monument yard or within `margin` metres of it (scatter keeps out).
+func near_monument(x: float, z: float, margin := 2.0) -> bool:
+	return monument_dist(x, z) < margin
+
+
+func _road_dist(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	var best := 1e9
+	for i in ROAD.size() - 1:
+		var a: Vector2 = ROAD[i]
+		var b: Vector2 = ROAD[i + 1]
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+
+func _road_level(x: float, z: float, h: float) -> float:
+	# average of the ground a few metres to either side: removes most of the camber across the road
+	var hs := 0.0
+	for o in [Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(0, 2.5), Vector2(0, -2.5)]:
+		hs += _raw_height(x + o.x, z + o.y)
+	return lerpf(h, hs * 0.25, 0.6)
+
+
+## 0..1: the dirt road, and patchy gravel / bare earth across the monument yard.
+func _road_mask(x: float, z: float) -> float:
+	var r := 1.0 - smoothstep(ROAD_HALF_WIDTH - 0.6, ROAD_HALF_WIDTH + 0.9, _road_dist(x, z))
+	r *= 0.85 + 0.15 * _detail.get_noise_2d(x * 3.0, z * 3.0)
+	var dm := monument_dist(x, z)
+	if dm < 3.0:
+		var patch := smoothstep(-0.25, 0.35, _var.get_noise_2d(x * 1.7 + 90.0, z * 1.7))
+		var yard := (1.0 - smoothstep(0.0, 3.0, dm)) * lerpf(0.35, 0.95, patch)
+		# the drive from the gate to the yard centre stays bare
+		var lp := Vector2(x, z) - MONUMENT
+		if absf(lp.y - 1.5) < 3.0 and lp.x < 6.0:
+			yard = maxf(yard, 0.9 * (1.0 - smoothstep(2.0, 3.0, absf(lp.y - 1.5))))
+		r = maxf(r, yard)
+	return clampf(r, 0.0, 1.0)
+
+
+func road_at(x: float, z: float) -> float:
+	return _bilinear(road, x, z)
+
+
+## Scatter (trees, rocks, grass...) keeps off the monument yard and the road. Callers test this AFTER their random
+## draws, so the rest of the island keeps exactly the layout it had before the monument existed.
+func keep_clear(x: float, z: float, margin := 4.0) -> bool:
+	return monument_dist(x, z) < margin or road_at(x, z) > 0.25
 
 
 func _idx(i: int, j: int) -> int:
@@ -191,11 +269,11 @@ func is_inside(x: float, z: float, margin: float = 2.0) -> bool:
 	return absf(x) < HALF - margin and absf(z) < HALF - margin
 
 
-## RGBA8 control texture for the terrain shader: R forest, G variation, B dirt, A unused.
+## RGBA8 control texture for the terrain shader: R forest, G variation, B dirt, A road / gravel yard.
 func make_control_image() -> Image:
 	var img := Image.create(N, N, false, Image.FORMAT_RGBA8)
 	for j in N:
 		for i in N:
 			var k := j * N + i
-			img.set_pixel(i, j, Color(forest[k], variation[k], dirt[k], 1.0))
+			img.set_pixel(i, j, Color(forest[k], variation[k], dirt[k], road[k]))
 	return img

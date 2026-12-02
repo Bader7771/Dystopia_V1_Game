@@ -30,7 +30,38 @@ var _prev_vy := 0.0
 func _ready() -> void:
 	floor_snap_length = 0.45
 	floor_max_angle = deg_to_rad(48.0)
+	collision_mask = 1 | 16          # world + creatures
 	Game.player = self
+	add_to_group("players")
+	stats.hurt.connect(_on_hurt)
+	stats.died.connect(_on_died)
+
+
+func _on_hurt(amount: float, from: Vector3) -> void:
+	head.shake(clampf(amount / 25.0, 0.2, 0.8))
+	Sfx.play("player_hurt", -4.0, 0.08)
+	# knock back a little, away from the attacker
+	var away := global_position - from
+	away.y = 0.0
+	if away.length() > 0.01:
+		velocity += away.normalized() * clampf(amount * 0.12, 0.5, 3.5)
+
+
+## Collapse, then wake up again on the beach (inventory is kept: no item loss in this prototype).
+func _on_died() -> void:
+	Game.set_state(Game.State.DEAD)
+	var tw := create_tween()
+	tw.tween_property(head, "position:y", 0.35, 0.9).set_ease(Tween.EASE_IN)
+	await get_tree().create_timer(5.0, false).timeout
+	var world := get_tree().current_scene.get_node_or_null("World")
+	if world:
+		global_transform = world.spawn_transform()
+	velocity = Vector3.ZERO
+	head.position.y = head.eye_height
+	stats.revive(60.0)
+	stats.food = maxf(stats.food, 40.0)
+	stats.water = maxf(stats.water, 40.0)
+	Game.set_state(Game.State.PLAYING)
 
 
 func _physics_process(delta: float) -> void:

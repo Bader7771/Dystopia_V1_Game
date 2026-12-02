@@ -375,12 +375,16 @@ def studio(target_obs, name, elev=28, azim=-50, lens=50, pad=1.15):
 
 
 # Same tints as ClothingDB.TINTS in the game (scripts/inventory/outfit.gd), so icons match the worn look.
-CLOTH_TINT = {"shirt": (0.86, 0.8, 0.68), "pants": (0.52, 0.56, 0.58)}
+CLOTH_TINT = {"shirt": (0.86, 0.8, 0.68), "pants": (0.52, 0.56, 0.58),
+              "leather_helmet": (0.24, 0.21, 0.18), "hide_vest": (0.62, 0.55, 0.45), "leather_gloves": (0.15, 0.13, 0.11)}
+# (helmet and gloves darker than the in-game tint: the icon studio light is far brighter than the world)
 
 
 def icon_clothing():
     for piece, icon, elev, azim in (("Outfit_shirt", "shirt", 8, -90), ("Outfit_jacket", "jacket", 8, -90),
-                                    ("Outfit_pants", "pants", 8, -90), ("Outfit_boots", "boots", 30, -60)):
+                                    ("Outfit_pants", "pants", 8, -90), ("Outfit_boots", "boots", 30, -60),
+                                    ("Outfit_helmet", "leather_helmet", 20, -60), ("Outfit_vest", "hide_vest", 8, -90),
+                                    ("Outfit_gloves", "leather_gloves", 75, -90)):
         reset()
         bpy.ops.import_scene.gltf(filepath=survivor)
         target = None
@@ -389,6 +393,10 @@ def icon_clothing():
                 target = o
             elif o.type == 'MESH':
                 o.hide_render = True
+        # vertex colours are game-side masks (clothing_mask), not paint: whiten them or they tint the render
+        for ca in target.data.color_attributes:
+            for d in ca.data:
+                d.color = (1.0, 1.0, 1.0, 1.0)
         # glTF import puts skinned meshes in rest pose; make materials opaque & two-sided for the render
         tint = CLOTH_TINT.get(icon)
         for m in target.data.materials:
@@ -402,11 +410,19 @@ def icon_clothing():
                     mul.inputs[1].default_value = tint
                     nt.links.new(link.from_socket, mul.inputs[0])
                     nt.links.new(mul.outputs[0], b.inputs["Base Color"])
+                if icon in ("leather_helmet", "hide_vest", "leather_gloves"):
+                    # matte leather: the studio's big area lights otherwise wash it out to a pale sheen
+                    b.inputs["Specular IOR Level"].default_value = 0.12
+                    b.inputs["Roughness"].default_value = 0.92
             if hasattr(m, "surface_render_method"):
                 m.surface_render_method = 'DITHERED'
-        if piece == "Outfit_boots":
-            # only render the left boot, a pair reads too small
-            pass
+        if piece == "Outfit_gloves":
+            # a pair at T-pose arm span reads far too small: keep one glove (seen from above, palm down)
+            import bmesh
+            bm = bmesh.new(); bm.from_mesh(target.data)
+            mw = target.matrix_world
+            bmesh.ops.delete(bm, geom=[v for v in bm.verts if (mw @ v.co).x < 0.0], context='VERTS')
+            bm.to_mesh(target.data); bm.free()
         studio([target], icon, elev=elev, azim=azim, lens=60, pad=0.9)
 
 

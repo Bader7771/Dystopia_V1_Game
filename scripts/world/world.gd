@@ -13,6 +13,8 @@ var props: Props
 var resources: ResourceManager
 var loot: LootManager
 var stones: RockScatter
+var wildlife: WildlifeManager
+var monument: MilitaryMonument
 
 
 func build() -> void:
@@ -36,6 +38,10 @@ func build() -> void:
 	props.name = "Props"
 	add_child(props)
 	props.build(map, vegetation.tree_positions)
+	monument = MilitaryMonument.new()
+	monument.name = "MilitaryMonument"
+	add_child(monument)
+	monument.build(map)
 
 	# shared occupancy so nothing spawns inside anything else
 	var tree_grid := SpatialGrid.new(6.0)
@@ -62,6 +68,10 @@ func build() -> void:
 	stones.name = "Stones"
 	add_child(stones)
 	stones.build(map, grid, tree_grid, anchors, s + 2)
+	wildlife = WildlifeManager.new()
+	wildlife.name = "Wildlife"
+	add_child(wildlife)
+	wildlife.build(map, s + 3)
 	print("[World] built in %d ms" % (Time.get_ticks_msec() - t0))
 	built.emit()
 
