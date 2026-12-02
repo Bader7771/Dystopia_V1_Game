@@ -2,3 +2,4 @@
 source_assets/
 /build/
 *.tmp
+.README.md
