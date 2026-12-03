@@ -20,7 +20,7 @@ const PIECES := ["Outfit_shirt", "Outfit_jacket", "Outfit_pants", "Outfit_boots"
 const MASK := {
 	"Outfit_shirt": Vector4(1, 0, 0, 0), "Outfit_jacket": Vector4(0, 1, 0, 0),
 	"Outfit_pants": Vector4(0, 0, 1, 0), "Outfit_boots": Vector4(0, 0, 0, 1),
-	BASIC_SHIRT: Vector4(1, 0, 0, 0), BASIC_PANTS: Vector4(0, 0, 1, 0), BASIC_BOOTS: Vector4(0, 0, 0, 1),
+	BASIC_SHIRT: Vector4(1, 0, 0, 0), BASIC_BOOTS: Vector4(0, 0, 0, 1),  # rolled-up canvas pants leave the shins bare
 }
 ## clothes that carry their own mask (R = under the chest armour), hidden there while the armour is worn
 const UNDER_ARMOUR := ["Outfit_jacket", "Outfit_shirt", BASIC_SHIRT]
