@@ -11,8 +11,6 @@ var _panel: PanelContainer
 var _hit_t := 0.0
 var _hit_kill := false
 var _hurt := 0.0
-var _death: ColorRect
-var _death_label: Label
 
 
 func setup(p_weapons: WeaponController, p_stats: PlayerStats) -> void:
@@ -40,33 +38,7 @@ func setup(p_weapons: WeaponController, p_stats: PlayerStats) -> void:
 	weapons.ammo_changed.connect(_refresh)
 	weapons.hit_confirmed.connect(func(killed): _hit_t = 0.25; _hit_kill = killed; Sfx.play("hitmarker", -8.0 if not killed else -4.0))
 	stats.hurt.connect(func(amount, _from): _hurt = clampf(_hurt + amount / 30.0, 0.0, 1.0))
-	stats.died.connect(_on_died)
-	# death screen
-	_death = ColorRect.new()
-	_death.color = Color(0.05, 0.0, 0.0, 0.0)
-	_death.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_death.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_death.visible = false
-	add_child(_death)
-	_death_label = UIStyle.label("YOU DIED", 52, Color(0.85, 0.2, 0.15), true)
-	_death_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_death_label.offset_left = -300; _death_label.offset_right = 300; _death_label.offset_top = -40; _death_label.offset_bottom = 40
-	_death_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_death.add_child(_death_label)
-	var sub := UIStyle.label("You will wake up on the beach...", 18, UIStyle.TEXT_DIM)
-	sub.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	sub.offset_left = -300; sub.offset_right = 300; sub.offset_top = 40; sub.offset_bottom = 70
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_death.add_child(sub)
-	Game.state_changed.connect(func(s): if s != Game.State.DEAD: _death.visible = false)
 	_refresh()
-
-
-func _on_died() -> void:
-	_death.visible = true
-	_death.color.a = 0.0
-	var tw := create_tween()
-	tw.tween_property(_death, "color:a", 0.82, 1.5)
 
 
 func _refresh() -> void:

@@ -18,7 +18,7 @@ var counts := {"medium": 0, "small": 0, "pebble": 0}
 var _rock_meshes: Array = []
 var _pebble_meshes: Array = []
 var _buckets := {}     # key -> {mesh, xf: Array, vis}
-var _colliders: StaticBody3D
+var _colliders := {}   # Vector2i chunk -> StaticBody3D (switched on and off per chunk by the WorldStreamer)
 var _shape_cache := {}
 
 
@@ -31,9 +31,6 @@ func build(island: IslandMap, occupancy: SpatialGrid, trees: SpatialGrid, anchor
 	_rock_meshes = Vegetation.meshes_by_name(load(N + "rock_moss_set_01/rock_moss_set_01.gltf")).values()
 	_rock_meshes.append_array(Vegetation.meshes_by_name(load(N + "rock_moss_set_02/rock_moss_set_02.gltf")).values())
 	_pebble_meshes = Vegetation.meshes_by_name(load("res://assets/models/survival/pebbles.glb")).values()
-	_colliders = StaticBody3D.new()
-	_colliders.name = "RockColliders"
-	add_child(_colliders)
 	var t0 := Time.get_ticks_msec()
 
 	# cluster centres: random biome-weighted spots + rubble around big rocks / cliffs
@@ -179,7 +176,13 @@ func _try_place(cls: String, x: float, z: float, size_t: float) -> bool:
 		var cs := CollisionShape3D.new()
 		cs.shape = _convex(mesh)
 		cs.transform = xf
-		_colliders.add_child(cs)
+		var ck := Vector2i(int(floor(x / CHUNK)), int(floor(z / CHUNK)))
+		if not _colliders.has(ck):
+			var body := StaticBody3D.new()
+			body.name = "RockColliders_%d_%d" % [ck.x, ck.y]
+			add_child(body)
+			_colliders[ck] = body
+		(_colliders[ck] as StaticBody3D).add_child(cs)
 	counts[cls] += 1
 	return true
 

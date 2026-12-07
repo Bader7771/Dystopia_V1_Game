@@ -22,11 +22,16 @@ const SLOT_LABELS := ["Head", "Chest armour", "Jacket / shirt", "Gloves", "Pants
 @export var warmth := 0  ## Clothing: shown on the item card.
 @export var armor := 0.0  ## Clothing: fraction of incoming damage it absorbs (summed over worn pieces, capped).
 @export var outfit_tint := Color(1, 1, 1)  ## Clothing: colour multiplied over the outfit mesh (military recolours).
+@export var rad_protection := 0.0
+@export var full_body := false   ## Clothing: one-piece outfit covering every clothing slot (nothing else is worn with it).  ## Clothing: share of radiation it keeps out (summed over worn pieces, see Radiation).
 @export var restore := {}  ## Consumable: {"health": 15, "food": 30, "water": 0}
 @export var weapon: WeaponData  ## Tools and weapons: how it fights (see WeaponController).
+@export var placeable := false  ## Deployables (sleeping bag): selected in the hotbar it shows a placement preview.
 
 
 func category_name() -> String:
+	if placeable:
+		return "Deployable"
 	match category:
 		Category.TOOL: return "Tool"
 		Category.LIGHT: return "Light Source"

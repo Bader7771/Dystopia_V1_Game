@@ -34,7 +34,13 @@ static func all() -> Array[Recipe]:
 		Recipe.new(&"spear", {&"wood": 60, &"stone": 10}, 6.0, 1, "Weapons"),
 		Recipe.new(&"bow", {&"wood": 80, &"cloth": 15}, 10.0, 1, "Weapons"),
 		Recipe.new(&"arrow", {&"wood": 12, &"stone": 5}, 4.0, 4, "Weapons"),
+		# low-tier firearms from exclusion-zone salvage (gunpowder, pipes, springs): the M4 / AK stay military loot only
+		Recipe.new(&"pistol_ammo", {&"gunpowder": 10, &"metal": 5}, 5.0, 6, "Weapons"),
+		Recipe.new(&"shotgun_shells", {&"gunpowder": 10, &"metal": 5, &"cloth": 2}, 5.0, 4, "Weapons"),
+		Recipe.new(&"revolver", {&"metal": 60, &"metal_pipe": 1, &"gun_spring": 2}, 20.0, 1, "Weapons"),
+		Recipe.new(&"shotgun", {&"metal": 80, &"wood": 60, &"metal_pipe": 2, &"gun_spring": 2}, 25.0, 1, "Weapons"),
 		Recipe.new(&"cloth_facewrap", {&"cloth": 4}, 4.0, 1, "Clothing"),
+		Recipe.new(&"balaclava", {&"cloth": 3}, 3.0, 1, "Clothing"),
 		Recipe.new(&"canvas_shirt", {&"cloth": 8}, 5.0, 1, "Clothing"),
 		Recipe.new(&"canvas_pants", {&"cloth": 10}, 6.0, 1, "Clothing"),
 		Recipe.new(&"canvas_boots", {&"cloth": 6}, 5.0, 1, "Clothing"),
@@ -44,4 +50,5 @@ static func all() -> Array[Recipe]:
 		Recipe.new(&"shirt", {&"cloth": 15}, 6.0, 1, "Clothing"),
 		Recipe.new(&"pants", {&"cloth": 25}, 8.0, 1, "Clothing"),
 		Recipe.new(&"bandage", {&"cloth": 6}, 3.0, 1, "Medical"),
+		Recipe.new(&"sleeping_bag", {&"cloth": 12}, 8.0, 1, "Deployables"),
 	]

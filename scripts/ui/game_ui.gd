@@ -40,5 +40,7 @@ func _on_state(s: int) -> void:
 		inventory_ui.close()
 	if s == Game.State.MAP:
 		map_ui.open()
+	elif s == Game.State.RESPAWN:
+		map_ui.open_respawn()
 	else:
 		map_ui.close()

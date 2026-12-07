@@ -112,7 +112,8 @@ Command-line options: `-- --seed=N` (fixed world layout), `-- --skip-intro` (sta
 ```
 scenes/            main.tscn, player.tscn, ui/game_ui.tscn
 scripts/core/      main.gd (boot), game_manager.gd (state + mouse), input_setup.gd (key bindings), autotest.gd
-scripts/world/     island_map.gd (heights / masks), terrain.gd (mesh + collider), world.gd (builds the island)
+scripts/world/     island_map.gd (heights / masks), terrain.gd (LOD chunk meshes + collider), world.gd (builds the island),
+                   world_streamer.gd (chunk streaming), military_monument.gd (core / streamed detail / FarProxy)
 scripts/environment/ sky_environment.gd, water.gd, vegetation.gd, props.gd, campfire_fx.gd
 scripts/player/    player_controller.gd, player_camera.gd, player_stats.gd, player_body.gd,
                    character_animator.gd, player_interaction.gd
@@ -177,6 +178,27 @@ Without it the game runs about 4x slower.
 
 Measured on an Apple M1 at 1600x900: about 48-50 FPS at spawn (vsync 60), world generation about 4.5 s.
 
+## World streaming
+
+`scripts/world/world_streamer.gd` streams the island in 8 x 8 chunks of 64 m around every player (on a server, all
+players; the local camera too; plus each player's position 1.5 s ahead, so chunks in the direction of travel come first).
+- Terrain: three LOD meshes per chunk (1 / 2 / 4 m grid, switched at 128 / 256 m from the chunk centre) with hidden
+  skirts, so chunks at different LODs never show a gap. Collision always uses the full heightmap.
+- Colliders: a chunk's static bodies (props, tree trunks, medium rocks, stone deposits) are in the physics space only
+  within 160 m of somebody (out beyond 200 m), switched through a time-budgeted queue, nearest first.
+- Wildlife: animals beyond 150 m of everybody are suspended (resumed within 128 m, or at once if hurt).
+- Military monument: crates, soldiers and FarProxy (one merged low-detail mesh) are always resident; the detail layer
+  (models, textures, colliders) loads on a worker thread within 280 m, is built a few pieces per frame, drawn within
+  230 m of the camera and freed beyond 320 m. Soldiers wake at 170 m, so it is always there before they do.
+Gameplay state is never streamed out, so loot, dead soldiers, felled trees and mined deposits stay as they are.
+`-- --no-streaming` turns it off (old terrain, no switching) for A/B comparisons.
+
+```
+godot --path . -- --skip-intro --seed=11 --autotest=stream-bench [--no-streaming] [--texdump]  # FPS / memory / chunks
+godot --path . -- --skip-intro --seed=11 --autotest=stream-persist  # unload / reload keeps state, 2nd player, no dupes
+godot --path . -- --skip-intro --seed=11 --autotest=stream-shots    # detail vs FarProxy, terrain LOD seams
+```
+
 ## Credits and licences
 
 - Textures, HDRI and scanned models: **Poly Haven** (CC0), https://polyhaven.com:
@@ -198,3 +220,15 @@ Measured on an Apple M1 at 1600x900: about 48-50 FPS at spawn (vsync 60), world 
 
 Multiplayer (the project is single-player; nothing to synchronise), building, day/night, saving, clothing warmth
 effects, cooking, item loss on death.
+
+## Graphics: look and quality presets
+
+`scripts/core/graphics_settings.gd` (autoload `Graphics`) layers a **look** and a **quality** preset over the original
+environment in `scripts/environment/sky_environment.gd`. No material or texture is changed.
+
+- **F7** toggles the look: *Rust Legacy* (warm, dusty, faded; default) ↔ *Original*.
+- **F8** cycles quality: *Legacy Low* → *Legacy Balanced* (default, MacBook Air M1) → *Legacy High*.
+- The choice is saved in `user://graphics.cfg`. Command-line overrides (not saved): `-- --look=legacy|original --quality=low|balanced|high|original`.
+  `--look=original --quality=original` is exactly the pre-preset game.
+- Benchmark + same-camera screenshots (quiet, forest, monument, monument combat):
+  `godot --path . -- --skip-intro --seed=11 --autotest=look-bench --look=legacy --quality=balanced [--breakdown]`

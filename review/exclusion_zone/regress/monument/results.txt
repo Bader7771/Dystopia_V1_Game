@@ -1,0 +1,28 @@
+PASS  monument built with 10 military crates
+INFO  weapon crate standard: ak47 4.2%  m4 0.0%  shotgun 10.2%  revolver 16.6%  
+PASS  AK-47 stays rare in standard weapon crates
+INFO  weapon crate ELITE: ak47 15.1%  m4 0.0%  shotgun 26.1%  revolver 23.9%  
+PASS  AK-47 stays rare in elite weapon crates
+PASS  armour / medical rolls only produce valid items
+PASS  all military crates rolled loot on the server (10/10)
+PASS  all crates rest on the ground / floor / deck (10/10)
+PASS  no trees inside the monument yard
+PASS  hangar shell has collision
+PASS  road reaches the west gate
+PASS  walked through the west gate into the yard (x -26.7)
+PASS  climbed the chimney stairs onto the deck (h 1.40)
+PASS  aiming at the hangar weapon crate targets it
+PASS  E opens the crate into the loot inventory
+PASS  crate marked opened on the server
+PASS  loot panel shows the crate's 12 slots
+PASS  took all 6 stacks from the crate
+PASS  empty crate respawned fresh loot and closed its lid
+PASS  M opens the island map
+PASS  map marker maps back to the player's world position
+PASS  player marker is inside the visible map
+PASS  map opens showing the whole island
+PASS  grid reference shown (F5)
+PASS  mouse wheel zooms in (1.55 -> 3.60 px/m)
+PASS  dragging pans the map
+PASS  M closes the map
+failures: 0

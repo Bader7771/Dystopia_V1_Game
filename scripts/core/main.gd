@@ -15,6 +15,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	world.build()
+	Graphics.apply()
 	player.global_transform = world.spawn_transform()
 	player.process_mode = Node.PROCESS_MODE_INHERIT
 	await get_tree().process_frame

@@ -1,6 +1,7 @@
 class_name World
 extends Node3D
-## Builds the island: terrain, sea, vegetation, props, gatherable resources, loot crates and stone scatter.
+## Builds the island: terrain, sea, vegetation, props, gatherable resources, loot crates and stone scatter,
+## then hands it to the WorldStreamer (chunked collider / wildlife / monument streaming; -- --no-streaming: off).
 ## The terrain, forest and big props are fixed; stone deposits, crates and small stones use the per-session
 ## seed (Game.session_seed) and stay where they are for the whole session.
 
@@ -14,7 +15,12 @@ var resources: ResourceManager
 var loot: LootManager
 var stones: RockScatter
 var wildlife: WildlifeManager
+var cloth_bushes: ClothBushes
 var monument: MilitaryMonument
+var exclusion: ExclusionZone        ## the radioactive industrial site (west plateau)
+var radiation: Radiation            ## server-side radiation exposure of every player
+var streamer: WorldStreamer
+var respawn: RespawnSystem        ## death backpacks, beach respawn points, sleeping bags (node "Respawn")
 
 
 func build() -> void:
@@ -42,6 +48,14 @@ func build() -> void:
 	monument.name = "MilitaryMonument"
 	add_child(monument)
 	monument.build(map)
+	exclusion = ExclusionZone.new()
+	exclusion.name = "ExclusionZone"
+	add_child(exclusion)
+	exclusion.build(map)
+	radiation = Radiation.new()
+	radiation.name = "Radiation"
+	add_child(radiation)
+	exclusion.register_radiation(radiation)
 
 	# shared occupancy so nothing spawns inside anything else
 	var tree_grid := SpatialGrid.new(6.0)
@@ -72,6 +86,16 @@ func build() -> void:
 	wildlife.name = "Wildlife"
 	add_child(wildlife)
 	wildlife.build(map, s + 3)
+	cloth_bushes = ClothBushes.new()
+	cloth_bushes.name = "ClothBushes"
+	add_child(cloth_bushes)
+	cloth_bushes.build(map, grid, tree_grid, s + 4)
+	respawn = RespawnSystem.new()
+	respawn.setup(self, grid, tree_grid)
+	add_child(respawn)
+	streamer = WorldStreamer.new()
+	add_child(streamer)
+	streamer.setup(self)
 	print("[World] built in %d ms" % (Time.get_ticks_msec() - t0))
 	built.emit()
 

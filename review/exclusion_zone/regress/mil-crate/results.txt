@@ -1,0 +1,10 @@
+PASS  military crates exist (10)
+PASS  every crate (all kinds) shows the supplied military box, no lid part
+PASS  aiming at the box: Open Military Weapon Crate  [ELITE]
+PASS  E opens the loot screen
+PASS  all loot taken exactly once ({ &"revolver": 1, &"pistol_ammo": 3, &"rifle_ammo": 31, &"metal": 43, &"shotgun_shells": 12, &"weapon_parts": 5 })
+PASS  box still there while the loot screen is open
+PASS  the emptied box disappears
+PASS  a vanished box cannot be interacted with
+PASS  the box comes back when it refills
+failures: 0

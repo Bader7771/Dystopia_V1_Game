@@ -4,7 +4,8 @@ shader_type spatial;
 //           during the wake-up; works in any pose, back faces hidden so no cut surfaces show),
 //           2 = arms only (first-person viewmodel, own FOV, drawn in front of the world).
 // The body mesh carries a vertex colour mask (R shirt, G jacket, B pants, A boots): skin under worn clothes
-// is discarded so it cannot poke through.
+// is discarded so it cannot poke through. Head and hands have no mask channel: hide_regions (bit 1 head + neck,
+// bit 2 hands) discards skin by bone weight baked into UV2 (Outfit._add_region_uv2).
 render_mode cull_disabled, depth_draw_opaque, diffuse_burley;
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
@@ -22,16 +23,30 @@ uniform bool alpha_cut = false;
 uniform bool use_mask = false;
 uniform vec4 hide_mask = vec4(0.0);
 uniform float uv_scale = 1.0;
+uniform bool arm_only = false;  // first-person hazmat jacket: keep the sleeves only (arm-bone weight in UV2.x)
+uniform int hide_regions = 0;   // bit 1: head + neck, bit 2: hands, bit 4: neck base + collarbones, bit 8: arms (UV2, see Outfit)
 global uniform float viewmodel_fov;
 
 #include "res://shaders/viewmodel_inc.gdshaderinc"
 
 varying vec3 mpos;
 varying vec4 vmask;
+varying float vregion;
+varying float varm;
 
 void vertex() {
 	mpos = VERTEX;
 	vmask = use_mask ? COLOR : vec4(0.0);
+	vregion = 0.0;
+	varm = arm_only ? UV2.x : 1.0;
+	if (use_mask && hide_regions != 0) {
+		float head_w = mod(UV2.x, 2.0);
+		float upper_w = floor(UV2.x * 0.5 + 0.01) / 8.0;
+		float hand_w = mod(UV2.y, 2.0);
+		float arm_w = floor(UV2.y * 0.5 + 0.01) / 8.0;
+		vregion = ((hide_regions & 1) != 0 ? head_w : 0.0) + ((hide_regions & 2) != 0 ? hand_w : 0.0)
+			+ ((hide_regions & 4) != 0 ? upper_w : 0.0) + ((hide_regions & 8) != 0 ? arm_w : 0.0);
+	}
 	if (clip_mode == 2) {
 		VIEWMODEL_PROJECT   // first-person arms share the item projection (see viewmodel.gdshader)
 	} else {
@@ -42,12 +57,12 @@ void vertex() {
 
 void fragment() {
 	if (clip_mode == 2) {
-		bool keep = mpos.y > 0.85 && (abs(mpos.x) > 0.2 || mpos.z > 0.2);
+		bool keep = mpos.y > 0.85 && (abs(mpos.x) > 0.2 || mpos.z > 0.2) && varm > 0.5;
 		if (!keep) discard;
 	} else if (clip_mode == 1) {
 		if (length(VERTEX) < 0.38 || !FRONT_FACING) discard;
 	}
-	if (use_mask && dot(vmask, hide_mask) > 0.5) discard;
+	if (use_mask && (dot(vmask, hide_mask) > 0.5 || vregion > 0.3)) discard;
 	vec4 a = texture(albedo_tex, UV * uv_scale) * albedo_color;
 	if (recolor.r < 0.999 || recolor.g < 0.999 || recolor.b < 0.999) {
 		float l = dot(a.rgb, vec3(0.3, 0.55, 0.15));

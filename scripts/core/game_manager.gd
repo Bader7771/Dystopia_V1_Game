@@ -5,14 +5,15 @@ extends Node
 signal state_changed(new_state: int)
 signal notify(text: String, icon: Texture2D, kind: int)   ## HUD toast ("+20 Wood", "Inventory full", ...)
 
-enum State { LOADING, INTRO, PLAYING, INVENTORY, PAUSED, DEAD, MAP }
-enum Note { GAIN, INFO, WARN }
+enum State { LOADING, INTRO, PLAYING, INVENTORY, PAUSED, DEAD, MAP, RESPAWN }
+enum Note { GAIN, INFO, WARN, HARVEST }   ## HARVEST: per-hit gathering gains ("+14 Wood"), never merged
 
 var state: int = State.LOADING
 var player: Node = null
 var container: Node = null          ## LootContainer currently open in the inventory screen (or null)
 var session_seed := 0               ## random per new game; fixed with  -- --seed=N
 var skip_intro := false             ## -- --skip-intro (development / some automated tests)
+var player_name := "Survivor"       ## -- --name=X ; owner of placed sleeping bags (kept across reconnections)
 
 
 func _ready() -> void:
@@ -22,6 +23,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--seed="):
 			session_seed = int(a.get_slice("=", 1))
+		elif a.begins_with("--name="):
+			player_name = a.get_slice("=", 1).strip_edges().left(24)
 		elif a == "--skip-intro":
 			skip_intro = true
 	print("[Game] session seed ", session_seed)
@@ -41,7 +44,7 @@ func set_state(s: int) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		State.INTRO:
 			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
-		State.INVENTORY, State.PAUSED, State.LOADING, State.MAP:
+		State.INVENTORY, State.PAUSED, State.LOADING, State.MAP, State.RESPAWN:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		State.DEAD:
 			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
@@ -65,7 +68,7 @@ func toast(text: String, icon: Texture2D = null, kind: int = Note.INFO) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if state == State.INTRO or state == State.LOADING or state == State.DEAD:
+	if state == State.INTRO or state == State.LOADING or state == State.DEAD or state == State.RESPAWN:
 		return
 	if event.is_action_pressed("map"):
 		if state == State.PLAYING or state == State.INVENTORY:

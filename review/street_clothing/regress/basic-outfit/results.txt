@@ -1,0 +1,13 @@
+PASS  the nearest supply crate contains all four pieces
+PASS  all four items have rendered inventory icons
+PASS  the gear is available through the normal loot interaction
+PASS  each piece equips in its own slot
+PASS  wearing the full cloth set gives 7 percent armour
+PASS  the dressed meshes render on the survivor's live skeleton
+PASS  the shirt sleeves render in first person while the scarf stays clear of the lens
+PASS  the equipped survivor can crouch
+PASS  each cloth piece has a crafting recipe
+PASS  a face wrap can be queued with four cloth
+PASS  the recipe consumes cloth and delivers a face wrap
+PASS  removing the face wrap hides its mesh
+failures: 0

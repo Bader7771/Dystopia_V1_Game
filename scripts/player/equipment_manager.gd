@@ -26,7 +26,7 @@ func _sync(initial := false) -> void:
 	worn = now
 	body.apply_outfit(worn)
 	outfit_changed.emit(worn)
-	if not initial:
+	if not initial and not body.dying:
 		Sfx.play("cloth", -3.0)
 		for id in worn:
 			if not was.has(id):

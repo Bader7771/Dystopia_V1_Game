@@ -1,0 +1,2 @@
+PASS  dropped M4 rests on the ground
+failures: 0

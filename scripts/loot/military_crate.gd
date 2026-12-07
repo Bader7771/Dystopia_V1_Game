@@ -10,14 +10,12 @@ extends LootContainer
 ## refilled after twice that. A crate is never refilled while somebody has it open.
 ## Anti-duplication: the server lets ONE peer search a crate at a time (looter); every take is a move out of the
 ## single server-side Inventory, so two players can never receive the same stack.
-## Kind.SPECIAL is the one-of-a-kind M4 cache: black paint, a hazard-yellow band and a blinking red locator beacon.
+## Kind.SPECIAL is the one-of-a-kind M4 cache.
+## Model: the user's military box (assets/models/monument/military_box.glb, tools/blender/import_user_props.py),
+## used as supplied for every kind: no lid animation, no extra parts or effects. Once looted empty the box
+## disappears (on every peer) until it refills.
 
-const MODELS := {
-	MilitaryLoot.Kind.WEAPON: preload("res://assets/models/monument/mil_crate_weapon.glb"),
-	MilitaryLoot.Kind.ARMOR: preload("res://assets/models/monument/mil_crate_armor.glb"),
-	MilitaryLoot.Kind.MEDICAL: preload("res://assets/models/monument/mil_crate_medical.glb"),
-	MilitaryLoot.Kind.SPECIAL: preload("res://assets/models/monument/mil_crate_weapon.glb"),
-}
+const BOX_MODEL := preload("res://assets/models/monument/military_box.glb")
 const NAMES := {
 	MilitaryLoot.Kind.WEAPON: "Military Weapon Crate",
 	MilitaryLoot.Kind.ARMOR: "Military Armour Crate",
@@ -38,9 +36,10 @@ var respawn_left := -1.0          ## server: seconds until refill (-1 = not coun
 var _rng := RandomNumberGenerator.new()
 var _applying_sync := false
 var looter := 0                   ## server: peer id currently searching this crate (0 = nobody)
-var _beacon: OmniLight3D
-var _beacon_t := 0.0
 var _take_pending := false
+var present := true               ## false while looted empty (hidden, not solid) until the refill
+var open_sound := "military_box_open"
+var _shape: CollisionShape3D
 
 
 func setup(p_kind: int, p_elite: bool, seed_value: int) -> void:
@@ -54,9 +53,9 @@ func setup(p_kind: int, p_elite: bool, seed_value: int) -> void:
 func _ready() -> void:
 	inventory = Inventory.new(SLOTS, false)
 	inventory.changed.connect(_on_inventory_changed)
-	var m := (MODELS[kind] as PackedScene).instantiate() as Node3D
+	var m := _box_model().instantiate() as Node3D
+	m.name = "Model"
 	add_child(m)
-	_lid = m.find_child("Lid", true, false) as Node3D
 	var bb := AABB()
 	var first := true
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
@@ -70,12 +69,28 @@ func _ready() -> void:
 	cs.shape = box
 	cs.position = bb.get_center()
 	add_child(cs)
-	if kind == MilitaryLoot.Kind.SPECIAL:
-		_dress_special(m, bb)
+	_shape = cs
 	add_to_group("loot")
-	add_to_group("military_crate")
+	add_to_group(_crate_group())
 	if multiplayer.is_server():
 		refill()
+
+
+## Overridden by IndustrialCrate (exclusion zone): what it holds, how fast it refills, how it looks.
+func _roll() -> Array:
+	return MilitaryLoot.roll(kind, elite, _rng)
+
+
+func _respawn_time() -> float:
+	return RESPAWN[kind]
+
+
+func _box_model() -> PackedScene:
+	return BOX_MODEL
+
+
+func _crate_group() -> String:
+	return "military_crate"
 
 
 func interact_prompt() -> String:
@@ -160,7 +175,7 @@ func _request_take(requests: Array) -> void:
 
 func _server_take(peer: int, requests: Array) -> Array:
 	var taken: Array = []
-	if not multiplayer.is_server() or not opened or peer != looter or requests.size() > SLOTS:
+	if not multiplayer.is_server() or not opened or peer != looter or requests.size() > inventory.size():
 		return taken
 	for request in requests:
 		if not (request is Array) or request.size() != 3:
@@ -214,29 +229,27 @@ func refill() -> void:
 		return
 	_applying_sync = true
 	inventory.slots.fill(null)
-	for e in MilitaryLoot.roll(kind, elite, _rng):
+	for e in _roll():
 		inventory.add_item(e[0], e[1], e[2])
 	_applying_sync = false
 	inventory.changed.emit()
 	opened = false
 	respawn_left = -1.0
 	_sync_state.rpc(false, _snapshot())
+	_set_present.rpc(true)
 
 
 func _process(delta: float) -> void:
-	if _beacon:
-		_beacon_t += delta
-		var on := not opened and fmod(_beacon_t, 2.3) < 0.14
-		_beacon.light_energy = 0.7 if on else 0.0
-		(_beacon.get_meta("bulb") as StandardMaterial3D).emission_energy_multiplier = 1.7 if on else 0.12
 	if not opened or not multiplayer.is_server():
 		return
 	if looter > 1 and not looter in multiplayer.get_peers():
 		looter = 0
 	if Game.container == self or looter != 0:      # someone is looking inside: hold the timer
 		return
+	if present and is_empty():
+		_set_present.rpc(false)                    # all loot collected: the box disappears until it refills
 	if respawn_left < 0.0:
-		respawn_left = RESPAWN[kind] * (1.0 if is_empty() else 2.0)
+		respawn_left = _respawn_time() * (1.0 if is_empty() else 2.0)
 	respawn_left -= delta
 	if respawn_left <= 0.0:
 		refill()
@@ -250,59 +263,13 @@ func on_closed() -> void:
 		request_release.rpc_id(1)
 
 
-## Black paint, a hazard-yellow band and a red locator beacon that blinks while the cache is full.
-func _dress_special(m: Node3D, bb: AABB) -> void:
-	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
-		for i in mi.mesh.get_surface_count():
-			var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
-			if src:
-				var dup := src.duplicate() as BaseMaterial3D
-				dup.albedo_color = Color(0.3, 0.31, 0.32)
-				mi.set_surface_override_material(i, dup)
-	var body := m.find_child("Body", true, false) as MeshInstance3D
-	var paint_bounds := body.transform * body.get_aabb() if body else bb
-	var strap_mat := StandardMaterial3D.new()
-	strap_mat.albedo_color = Color(0.59, 0.47, 0.17)
-	strap_mat.roughness = 0.7
-	# a hazard-yellow band painted round the body, just under the lid line
-	var band := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(paint_bounds.size.x + 0.008, 0.07, paint_bounds.size.z + 0.008)
-	band.mesh = bm
-	band.material_override = strap_mat
-	band.position = Vector3(paint_bounds.get_center().x, paint_bounds.position.y + paint_bounds.size.y * 0.55, paint_bounds.get_center().z)
-	m.add_child(band)
-	for side in [-1, 1]:
-		var stencil := Label3D.new()
-		stencil.text = "ARMORY 04"
-		stencil.font_size = 34
-		stencil.pixel_size = 0.0019
-		stencil.outline_size = 0
-		stencil.modulate = Color(0.77, 0.73, 0.58)
-		stencil.shaded = true
-		stencil.position = Vector3(paint_bounds.get_center().x, paint_bounds.position.y + paint_bounds.size.y * 0.32,
-			paint_bounds.get_center().z + side * (paint_bounds.size.z * 0.5 + 0.004))
-		stencil.rotation.y = PI if side < 0 else 0.0
-		m.add_child(stencil)
-	var bulb := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.035
-	sm.height = 0.07
-	bulb.mesh = sm
-	var bulb_mat := StandardMaterial3D.new()
-	bulb_mat.albedo_color = Color(0.9, 0.08, 0.05)
-	bulb_mat.emission_enabled = true
-	bulb_mat.emission = Color(1.0, 0.1, 0.05)
-	bulb.material_override = bulb_mat
-	bulb.position = Vector3(paint_bounds.end.x - 0.12, bb.end.y + 0.01, paint_bounds.end.z - 0.12)
-	add_child(bulb)
-	_beacon = OmniLight3D.new()
-	_beacon.light_color = Color(1.0, 0.12, 0.06)
-	_beacon.omni_range = 3.5
-	_beacon.light_energy = 0.0
-	_beacon.position = bulb.position + Vector3(0, 0.08, 0)
-	add_child(_beacon)
-	_beacon.set_meta("bulb", bulb_mat)
+## Shown and solid, or hidden while looted empty (every peer).
+@rpc("authority", "call_local", "reliable")
+func _set_present(on: bool) -> void:
+	present = on
+	visible = on
+	if _shape:
+		_shape.set_deferred("disabled", not on)
 
 
 func _on_inventory_changed() -> void:
@@ -326,17 +293,6 @@ func _sync_state(is_open: bool, contents: Array) -> void:
 			inventory.slots[i] = contents[i]
 		_applying_sync = false
 		inventory.changed.emit()
+	if is_open and not opened:
+		Sfx.play_at(open_sound, global_position + Vector3(0, 0.3, 0), 0.0, 0.04)
 	opened = is_open
-	var lid_open := _lid != null and _lid.rotation.x < -0.1
-	if is_open and not lid_open:
-		Sfx.play_at("military_box_open", global_position + Vector3(0, 0.4, 0), 0.0, 0.04)
-		_swing_lid(-deg_to_rad(104.0), 0.55)
-	elif not is_open and lid_open:
-		_swing_lid(0.0, 0.4)
-
-
-func _swing_lid(angle: float, t: float) -> void:
-	if _lid == null:
-		return
-	var tw := create_tween()
-	tw.tween_property(_lid, "rotation:x", angle, t).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)

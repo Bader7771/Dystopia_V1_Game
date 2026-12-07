@@ -5,6 +5,11 @@ extends Control
 ## named locations, a lettered grid, and the local player's position + facing.
 ## Only the local player is drawn: other players never appear on the map.
 ## Mouse wheel / + - zoom (around the cursor), drag to pan, C centres on you, M or Esc closes.
+##
+## Respawn mode (open_respawn, Game.State.RESPAWN, opened automatically after the death fall): the same map with
+## the death spot, the cause of death, and the player's own sleeping bags (from the server's death event: other
+## players' bags are never known here). The right panel lists "Random beach" and each bag; a bag can also be
+## picked by clicking it on the map. RESPAWN asks the server (RespawnSystem.request_respawn) which validates it.
 
 const MIN_ZOOM := 1.2       # pixels per metre
 const MAX_ZOOM := 9.0
@@ -20,6 +25,7 @@ const C_ROAD := Color(0.6, 0.53, 0.4)
 const C_YARD := Color(0.47, 0.44, 0.38)
 const C_BUILDING := Color(0.2, 0.19, 0.17)
 const C_MONUMENT := Color(0.86, 0.42, 0.16)
+const C_RADIATION := Color(0.9, 0.8, 0.15)
 
 var map: IslandMap
 var world: World
@@ -32,6 +38,17 @@ var _places: Array = []              # [name, Vector2 world xz, kind]
 var _footprints: Array = []
 var _coords: Label
 var _fitted := false
+var _title: Label
+var _legend: Control
+var _respawn_panel: PanelContainer
+var _respawn_list: VBoxContainer
+var _cause_label: Label
+var _error_label: Label
+var _confirm: Button
+var respawn_info := {}               ## latest death event from the server: death_id, pos, cause, bags[, error]
+var respawn_choice := 0              ## 0 = random beach, else a sleeping bag id
+var _choice_buttons := {}            ## choice -> Button
+var _waiting := false
 
 
 func setup(p_world: World) -> void:
@@ -55,13 +72,17 @@ func setup(p_world: World) -> void:
 	_view.gui_input.connect(_on_view_input)
 	_view.resized.connect(func(): _fitted = false)
 	add_child(_view)
-	var title := UIStyle.label("ISLAND MAP", 30, UIStyle.TEXT, true)
-	title.position = Vector2(40, 16)
-	add_child(title)
+	_title = UIStyle.label("ISLAND MAP", 30, UIStyle.TEXT, true)
+	_title.position = Vector2(40, 16)
+	add_child(_title)
 	_coords = UIStyle.label("", 16, UIStyle.TEXT_DIM)
 	_coords.position = Vector2(250, 28)
 	add_child(_coords)
-	add_child(_make_legend())
+	_legend = _make_legend()
+	add_child(_legend)
+	_respawn_panel = _make_respawn_panel()
+	_respawn_panel.visible = false
+	add_child(_respawn_panel)
 	if world.map:
 		_on_world_built()
 	else:
@@ -72,9 +93,10 @@ func _on_world_built() -> void:
 	map = world.map
 	var t := Time.get_ticks_msec()
 	_tex = ImageTexture.create_from_image(_paint())
-	_footprints = MilitaryMonument.footprints_world()
+	_footprints = MilitaryMonument.footprints_world() + ExclusionZone.footprints_world()
 	_places = [
 		["Military Supply Station", IslandMap.MONUMENT, "monument"],
+		["Exclusion Zone", IslandMap.ZONE, "radiation"],
 		["Old Campfire", IslandMap.SPAWN, "camp"],
 		["Shipwreck Beach", map.wake_spot, "beach"],
 	]
@@ -83,10 +105,13 @@ func _on_world_built() -> void:
 		var p: Vector3 = (camp.get_child(0) as Node3D).position
 		_places.append(["Abandoned Camp", Vector2(p.x, p.z), "camp"])
 	_places.append(["Summit", _summit(), "peak"])
+	if world.respawn:
+		world.respawn.respawn_options.connect(_on_respawn_options)
 	print("[Map] painted in %d ms" % (Time.get_ticks_msec() - t))
 
 
 func open() -> void:
+	_set_respawn_mode(false)
 	visible = true
 	if not _fitted:
 		_fit()
@@ -98,6 +123,8 @@ func open() -> void:
 
 
 func close() -> void:
+	if _respawn_panel and _respawn_panel.visible:
+		_set_respawn_mode(false)
 	visible = false
 	_dragging = false
 	set_process(false)
@@ -105,6 +132,9 @@ func close() -> void:
 
 func _process(_delta: float) -> void:
 	_view.queue_redraw()
+	if _respawn_panel.visible:
+		_coords.text = ""
+		return
 	var p := _player_xz()
 	_coords.text = "You are at  %s   (%d, %d)" % [grid_name(p), roundi(p.x), roundi(p.y)]
 
@@ -184,7 +214,14 @@ func _on_view_input(event: InputEvent) -> void:
 			_zoom_at(mb.position, 1.0 / 1.15)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = mb.pressed
-			if mb.double_click:
+			if mb.pressed and _respawn_panel.visible:
+				for e in respawn_info.get("bags", []):
+					var bp: Vector3 = e.pos
+					if world_to_view(Vector2(bp.x, bp.z)).distance_to(mb.position) < 14.0:
+						_select_choice(int(e.id))
+						_dragging = false
+						return
+			if mb.double_click and not _respawn_panel.visible:
 				_center_on_player()
 	elif event is InputEventMouseMotion and _dragging:
 		_origin += (event as InputEventMouseMotion).relative
@@ -199,8 +236,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_zoom_at(_view.size * 0.5, 1.25)
 	elif k == KEY_MINUS or k == KEY_KP_SUBTRACT:
 		_zoom_at(_view.size * 0.5, 0.8)
-	elif k == KEY_C:
+	elif k == KEY_C and not _respawn_panel.visible:
 		_center_on_player()
+	elif (k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE) and _respawn_panel.visible:
+		confirm_respawn()
 	else:
 		return
 	get_viewport().set_input_as_handled()
@@ -234,12 +273,24 @@ func _draw_map() -> void:
 	for p in IslandMap.ROAD:
 		road.append(world_to_view(p))
 	road.append(world_to_view(IslandMap.MONUMENT + Vector2(-IslandMap.MONUMENT_HALF.x + 2.0, 1.5)))
-	v.draw_polyline(road, C_ROAD.darkened(0.35), maxf(IslandMap.ROAD_HALF_WIDTH * 2.0 * _zoom, 2.0) + 2.0, true)
-	v.draw_polyline(road, C_ROAD, maxf(IslandMap.ROAD_HALF_WIDTH * 2.0 * _zoom, 2.0), true)
+	var zroad := PackedVector2Array()
+	zroad.append(world_to_view(IslandMap.ZONE + Vector2(IslandMap.ZONE_HALF.x - 2.0, 4.0)))
+	for p in IslandMap.ZONE_ROAD:
+		zroad.append(world_to_view(p))
+	for r in [road, zroad]:
+		v.draw_polyline(r, C_ROAD.darkened(0.35), maxf(IslandMap.ROAD_HALF_WIDTH * 2.0 * _zoom, 2.0) + 2.0, true)
+		v.draw_polyline(r, C_ROAD, maxf(IslandMap.ROAD_HALF_WIDTH * 2.0 * _zoom, 2.0), true)
 	# monument yard, fence and buildings
 	var yr := Rect2(world_to_view(IslandMap.MONUMENT - MilitaryMonument.YARD_FENCE), MilitaryMonument.YARD_FENCE * 2.0 * _zoom)
 	v.draw_rect(yr, Color(C_YARD, 0.85))
 	v.draw_rect(yr, Color(0.25, 0.22, 0.2), false, maxf(1.0, _zoom * 0.35))
+	var zr := Rect2(world_to_view(IslandMap.ZONE - ExclusionZone.YARD_FENCE), ExclusionZone.YARD_FENCE * 2.0 * _zoom)
+	v.draw_rect(zr, Color(C_YARD, 0.85))
+	v.draw_rect(zr, Color(0.25, 0.22, 0.2), false, maxf(1.0, _zoom * 0.35))
+	for z in ExclusionZone.RAD_ZONES:             # contaminated areas: hatched yellow discs
+		var zc := world_to_view(IslandMap.ZONE + Vector2(z[0], z[1]))
+		v.draw_circle(zc, z[2] * _zoom, Color(C_RADIATION, 0.22))
+		v.draw_arc(zc, z[2] * _zoom, 0.0, TAU, 32, Color(C_RADIATION, 0.6), 1.0)
 	for poly: PackedVector2Array in _footprints:
 		var sp := PackedVector2Array()
 		for p in poly:
@@ -248,7 +299,10 @@ func _draw_map() -> void:
 	# places
 	for pl in _places:
 		_draw_place(pl[0], pl[1], pl[2], font)
-	_draw_player()
+	if _respawn_panel.visible:
+		_draw_respawn_marks(font)
+	else:
+		_draw_player()
 
 
 func _draw_place(text: String, w: Vector2, kind: String, font: Font) -> void:
@@ -263,6 +317,18 @@ func _draw_place(text: String, w: Vector2, kind: String, font: Font) -> void:
 			pts.append(pts[0])
 			v.draw_polyline(pts, Color(0.1, 0.08, 0.06), 2.0, true)
 			col = Color(1.0, 0.72, 0.45)
+		"radiation":
+			v.draw_circle(p, 9.5, Color(0.1, 0.08, 0.06))
+			v.draw_circle(p, 8.0, C_RADIATION)
+			for k in 3:                                # trefoil blades
+				var a0 := -PI / 2.0 + k * TAU / 3.0 - PI / 6.0
+				var pts := PackedVector2Array([p])
+				for i in 7:
+					var a := a0 + PI / 3.0 * i / 6.0
+					pts.append(p + Vector2(cos(a), sin(a)) * 6.5)
+				v.draw_colored_polygon(pts, Color(0.1, 0.08, 0.06))
+			v.draw_circle(p, 1.8, C_RADIATION)
+			col = Color(0.98, 0.9, 0.45)
 		"camp":
 			v.draw_circle(p, 5.0, Color(0.1, 0.08, 0.06))
 			v.draw_circle(p, 3.6, Color(0.95, 0.55, 0.2))
@@ -296,6 +362,152 @@ func _draw_player() -> void:
 	_view.draw_colored_polygon(inner, Color(0.98, 0.96, 0.9))
 
 
+# ---------------------------------------------------------------- respawn mode
+
+func _on_respawn_options(info: Dictionary) -> void:
+	respawn_info = info
+	_waiting = false
+	var still := respawn_choice == 0
+	for e in info.get("bags", []):
+		if int(e.id) == respawn_choice:
+			still = true
+	if not still:
+		respawn_choice = 0          # the chosen bag is gone
+	if _respawn_panel.visible:
+		_fill_respawn_list()
+
+
+## Open as the respawn screen (after the death fall).
+func open_respawn() -> void:
+	_set_respawn_mode(true)
+	visible = true
+	if not _fitted:
+		_fit()
+	_zoom = _fit_zoom()
+	_center_island()
+	set_process(true)
+
+
+func _set_respawn_mode(on: bool) -> void:
+	if _respawn_panel == null:
+		return
+	_respawn_panel.visible = on
+	_legend.visible = not on
+	_title.text = "RESPAWN" if on else "ISLAND MAP"
+	if on:
+		_fill_respawn_list()
+
+
+func _make_respawn_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UIStyle.box(UIStyle.INV_PANEL_DARK, 2, UIStyle.INV_BORDER))
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.offset_left = -280; panel.offset_right = -40; panel.offset_top = 64
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	_cause_label = UIStyle.label("", 16, UIStyle.TEXT)
+	_cause_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_cause_label)
+	box.add_child(HSeparator.new())
+	box.add_child(UIStyle.label("WAKE UP AT", 14, UIStyle.TEXT_DIM, true))
+	_respawn_list = VBoxContainer.new()
+	_respawn_list.add_theme_constant_override("separation", 4)
+	box.add_child(_respawn_list)
+	_error_label = UIStyle.label("", 13, UIStyle.BAD)
+	_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_error_label)
+	_confirm = InventoryUI._button("RESPAWN", 18, true)
+	_confirm.custom_minimum_size = Vector2(0, 40)
+	_confirm.pressed.connect(confirm_respawn)
+	box.add_child(_confirm)
+	return panel
+
+
+func _fill_respawn_list() -> void:
+	for c in _respawn_list.get_children():
+		c.queue_free()
+	_choice_buttons.clear()
+	_cause_label.text = RespawnSystem.describe_cause(respawn_info.get("cause", {}))
+	_error_label.text = str(respawn_info.get("error", ""))
+	_add_choice(0, "Random beach")
+	var bags: Array = respawn_info.get("bags", [])
+	for e in bags:
+		var bp: Vector3 = e.pos
+		_add_choice(int(e.id), "Sleeping bag   %s" % grid_name(Vector2(bp.x, bp.z)))
+	if bags.is_empty():
+		_respawn_list.add_child(UIStyle.label("No sleeping bags placed", 13, UIStyle.TEXT_DIM))
+	_select_choice(respawn_choice)
+
+
+func _add_choice(id: int, text: String) -> void:
+	var b := InventoryUI._button(text, 15)
+	b.toggle_mode = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_stylebox_override("pressed", UIStyle.box(Color(0.38, 0.42, 0.3, 0.85), 1, UIStyle.SELECT))
+	b.add_theme_stylebox_override("hover_pressed", UIStyle.box(Color(0.42, 0.46, 0.33, 0.9), 1, UIStyle.SELECT))
+	b.pressed.connect(_select_choice.bind(id))
+	if id != 0:
+		b.icon = Items.get_item(SleepingBag.ITEM).icon
+		b.expand_icon = false
+		b.add_theme_constant_override("icon_max_width", 24)
+	_respawn_list.add_child(b)
+	_choice_buttons[id] = b
+
+
+func _select_choice(id: int) -> void:
+	if not _choice_buttons.has(id):
+		id = 0
+	respawn_choice = id
+	for k in _choice_buttons:
+		(_choice_buttons[k] as Button).set_pressed_no_signal(k == id)
+	_confirm.text = "RESPAWN AT BEACH" if id == 0 else "RESPAWN AT SLEEPING BAG"
+
+
+## Ask the server to respawn at the selected spot (one request per death event until it answers).
+func confirm_respawn() -> void:
+	if _waiting or Game.state != Game.State.RESPAWN or world.respawn == null:
+		return
+	var id := int(respawn_info.get("death_id", 0))
+	if id == 0:
+		return
+	_waiting = true
+	_error_label.text = ""
+	world.respawn.request_respawn(id, respawn_choice)
+
+
+func _draw_respawn_marks(font: Font) -> void:
+	var v := _view
+	var t := Time.get_ticks_msec() * 0.004
+	# sleeping bags (only this player's own)
+	for e in respawn_info.get("bags", []):
+		var bp: Vector3 = e.pos
+		var p := world_to_view(Vector2(bp.x, bp.z))
+		var sel := int(e.id) == respawn_choice
+		if sel:
+			v.draw_arc(p, 13.0 + sin(t) * 1.5, 0.0, TAU, 32, Color(0.85, 0.95, 0.6), 2.5, true)
+		var r := Rect2(p - Vector2(5, 8), Vector2(10, 16))
+		v.draw_rect(r.grow(2.0), Color(0.08, 0.07, 0.06))
+		v.draw_rect(r, Color(0.55, 0.38, 0.26))
+		v.draw_rect(Rect2(p - Vector2(4, 7), Vector2(8, 4)), Color(0.78, 0.66, 0.5))
+		var txt := "Sleeping bag"
+		v.draw_string_outline(font, p + Vector2(12, 5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0, 0, 0, 0.75))
+		v.draw_string(font, p + Vector2(12, 5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.9, 0.8) if sel else UIStyle.TEXT_DIM)
+	# where the player died
+	if respawn_info.has("pos"):
+		var dp: Vector3 = respawn_info.pos
+		var p := world_to_view(Vector2(dp.x, dp.z))
+		var s := 7.0
+		for w in [[5.0, Color(0.08, 0.05, 0.04)], [2.6, Color(0.92, 0.25, 0.18)]]:
+			v.draw_line(p + Vector2(-s, -s), p + Vector2(s, s), w[1], w[0], true)
+			v.draw_line(p + Vector2(-s, s), p + Vector2(s, -s), w[1], w[0], true)
+		var txt := "You died here"
+		var at := p + Vector2(-38, 24)          # under the cross (bag / place labels sit to the right)
+		v.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0, 0, 0, 0.75))
+		v.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.6, 0.5))
+
+
 # ---------------------------------------------------------------- legend
 
 func _make_legend() -> Control:
@@ -308,7 +520,7 @@ func _make_legend() -> Control:
 	box.add_theme_constant_override("separation", 7)
 	panel.add_child(box)
 	box.add_child(UIStyle.label("LEGEND", 18, UIStyle.TEXT, true))
-	for e in [["You", Color(0.98, 0.96, 0.9)], ["Military monument", C_MONUMENT], ["Camp / campfire", Color(0.95, 0.55, 0.2)],
+	for e in [["You", Color(0.98, 0.96, 0.9)], ["Military monument", C_MONUMENT], ["Exclusion Zone (radiation)", C_RADIATION], ["Camp / campfire", Color(0.95, 0.55, 0.2)],
 			["Building", C_BUILDING], ["Road / gravel", C_ROAD], ["Beach", C_SAND], ["Grassland", C_GRASS],
 			["Forest", C_FOREST], ["Rock / mountain", C_ROCK], ["Shallow water", C_SHALLOW], ["Deep sea", C_DEEP]]:
 		var row := HBoxContainer.new()

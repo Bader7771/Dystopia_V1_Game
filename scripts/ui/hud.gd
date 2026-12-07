@@ -19,6 +19,7 @@ var _prompt: InteractPrompt
 var _feed: VBoxContainer
 var _intro: IntroOverlay
 var _weapon_hud: WeaponHUD
+var _rad: RadIndicator
 
 
 func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
@@ -49,6 +50,13 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 		var b := StatBar.new(spec[0], spec[1])
 		vit.add_child(b)
 		_bars.append(b)
+
+	# radiation, just above the vitals; only shown while exposed (Radiation)
+	_rad = RadIndicator.new()
+	_rad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_rad.offset_left = -250; _rad.offset_right = -24; _rad.offset_top = -168; _rad.offset_bottom = -124
+	_rad.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_gameplay.add_child(_rad)
 
 	# hotbar, bottom-centre
 	var hb := HBoxContainer.new()
@@ -81,7 +89,7 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	_feed.alignment = BoxContainer.ALIGNMENT_END
 	_feed.add_theme_constant_override("separation", 4)
 	_feed.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_feed.offset_left = -300; _feed.offset_right = -24; _feed.offset_top = -330; _feed.offset_bottom = -128
+	_feed.offset_left = -300; _feed.offset_right = -24; _feed.offset_top = -372; _feed.offset_bottom = -172
 	_feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_feed)
@@ -159,6 +167,7 @@ func _process(delta: float) -> void:
 		_bars[0].set_value(stats.health, stats.max_health)
 		_bars[1].set_value(stats.food, stats.max_food)
 		_bars[2].set_value(stats.water, stats.max_water)
+		_rad.update_from(stats, delta)
 	_toast_t -= delta
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_hint_t -= delta
@@ -248,8 +257,8 @@ class TargetInfo extends Control:
 		_frac = f
 		_hp = "%d / %d" % [ceili(res.health), int(res.max_health)]
 		var held := inter.body.held_item()
-		if held != res.tool:
-			_note = "Needs a %s" % Items.get_item(res.tool).display_name
+		if not res.accepts(held):
+			_note = "Needs a %s" % res.tools_text()
 			_note_col = Color(0.9, 0.55, 0.4)
 		elif inter.target_distance > PlayerInteraction.HIT_REACH:
 			_note = "Move closer"
@@ -331,13 +340,20 @@ class Notice extends Control:
 	var age := 0.0
 	var item_name := ""
 	var amount := 0
-	const LIFE := 3.6
+	var life := 3.6
+	var _h := 34.0
+	var _fs := 16
 
 	func _init(t: String, ic: Texture2D, k: int) -> void:
 		text = t
 		icon = ic
 		kind = k
-		custom_minimum_size = Vector2(276, 34)
+		# per-hit gathering gains: small and brief (several arrive in a row while chopping)
+		if k == Game.Note.HARVEST:
+			life = 1.7
+			_h = 26.0
+			_fs = 14
+		custom_minimum_size = Vector2(276 if k != Game.Note.HARVEST else 150, _h)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if t.begins_with("+") and t.contains(" ") and t.substr(1, t.find(" ") - 1).is_valid_int():
 			amount = int(t.substr(1, t.find(" ") - 1))
@@ -352,10 +368,10 @@ class Notice extends Control:
 	func _process(delta: float) -> void:
 		age += delta
 		var a_in := clampf(age / 0.18, 0.0, 1.0)
-		var a_out := clampf((LIFE - age) / 0.6, 0.0, 1.0)
+		var a_out := clampf((life - age) / 0.5, 0.0, 1.0)
 		modulate.a = a_in * a_out
 		position.x = (1.0 - a_in) * 40.0 if size.x > 0 else 0.0
-		if age > LIFE:
+		if age > life:
 			queue_free()
 
 	func _draw() -> void:
@@ -365,15 +381,17 @@ class Notice extends Control:
 			accent = Color(0.86, 0.36, 0.26)
 		elif kind == Game.Note.INFO:
 			accent = UIStyle.ACCENT
-		draw_style_box(UIStyle.box(Color(0.06, 0.06, 0.055, 0.72), 3, Color(1, 1, 1, 0.05)), Rect2(Vector2.ZERO, size))
-		draw_rect(Rect2(0, 0, 3, size.y), accent)
-		var x := 12.0
+		# right-aligned box (HARVEST notices are narrower than the feed)
+		var w := custom_minimum_size.x
+		var x0 := size.x - w
+		draw_style_box(UIStyle.box(Color(0.06, 0.06, 0.055, 0.72), 3, Color(1, 1, 1, 0.05)), Rect2(x0, 0, w, size.y))
+		draw_rect(Rect2(x0, 0, 3, size.y), accent)
+		var ih := size.y - 4.0
 		if icon:
-			draw_texture_rect(icon, Rect2(10, 2, 30, 30), false)
-			x = 48.0
+			draw_texture_rect(icon, Rect2(x0 + 9, 2, ih, ih), false)
 		var f := UIStyle.title_font()
-		var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-		draw_string(f, Vector2(size.x - tw - 12, 23), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, col)
+		var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs).x
+		draw_string(f, Vector2(size.x - tw - 12, size.y * 0.5 + _fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs, col)
 
 
 ## Letterbox bars and the "PRESS SPACE TO WAKE UP" prompt of the intro.
@@ -426,6 +444,85 @@ class IntroOverlay extends Control:
 		draw_string(f, Vector2(x + 11, y + 5), key, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2, Color(UIStyle.ACCENT, a))
 		x += kw + gap
 		draw_string(f, Vector2(x, y + 6), tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, white)
+
+
+## Radiation: trefoil, exposure bar with the sickness threshold marked, and what is coming in right now.
+## Fades in on exposure, out once the dose is gone; the frame pulses red while the dose is hurting.
+class RadIndicator extends Control:
+	var dose := 0.0
+	var rate := 0.0
+	var prot := 0.0
+	var in_zone := false
+	var _alpha := 0.0
+	var _t := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(226, 44)
+
+	func update_from(st: PlayerStats, delta: float) -> void:
+		dose = st.radiation
+		rate = st.rad_rate
+		prot = st.rad_protection
+		in_zone = st.in_rad_zone
+		_t += delta
+		var want := 1.0 if (in_zone or dose > 0.5) else 0.0
+		_alpha = move_toward(_alpha, want, delta * 3.0)
+		modulate.a = _alpha
+		visible = _alpha > 0.01
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var h := 26.0
+		var sick := dose > Radiation.THRESHOLD
+		var frame := Color(0, 0, 0, 0)
+		if sick:
+			frame = Color(0.9, 0.2, 0.12, 0.45 + 0.4 * sin(_t * 6.0))
+		draw_style_box(UIStyle.box(Color(0.06, 0.06, 0.055, 0.72), 3, frame), Rect2(0, 18, size.x, h))
+		var yel := Color(0.86, 0.78, 0.18)
+		draw_style_box(UIStyle.box(Color(yel.r, yel.g, yel.b, 0.25), 3, Color(0, 0, 0, 0)), Rect2(0, 18, h, h))
+		_trefoil(Vector2(h * 0.5, 18 + h * 0.5), h * 0.4)
+		var bx := h + 6
+		var bw := size.x - bx - 6
+		draw_rect(Rect2(bx, 24, bw, h - 12), Color(1, 1, 1, 0.06))
+		var frac := clampf(dose / Radiation.MAX_DOSE, 0.0, 1.0)
+		var col := yel.lerp(Color(0.92, 0.3, 0.12), clampf((dose - Radiation.THRESHOLD) / 40.0, 0.0, 1.0))
+		draw_rect(Rect2(bx, 24, bw * frac, h - 12), Color(col.r, col.g, col.b, 0.92))
+		var tx := bx + bw * Radiation.THRESHOLD / Radiation.MAX_DOSE
+		draw_line(Vector2(tx, 21), Vector2(tx, 18 + h - 3), Color(1, 1, 1, 0.55), 2.0)
+		var f := UIStyle.title_font()
+		var txt := str(int(round(dose)))
+		var tw := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+		draw_string_outline(f, Vector2(bx + bw - tw - 6, 18 + h * 0.5 + 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color(0, 0, 0, 0.6))
+		draw_string(f, Vector2(bx + bw - tw - 6, 18 + h * 0.5 + 6), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UIStyle.TEXT)
+		# status line above the bar
+		var line := ""
+		if in_zone:
+			line = "RADIATION  +%.1f/s" % rate
+			if prot > 0.0:
+				line += "  ·  suit %d%%" % int(round(prot * 100.0))
+		elif dose > 0.5:
+			line = "Radiation fading"
+		if sick:
+			line = "RADIATION SICKNESS" + ("  +%.1f/s" % rate if in_zone else "")
+		var lc := Color(0.95, 0.4, 0.25) if sick else (yel if in_zone else UIStyle.TEXT_DIM)
+		draw_string_outline(f, Vector2(2, 13), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.7))
+		draw_string(f, Vector2(2, 13), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, lc)
+
+	func _trefoil(c: Vector2, r: float) -> void:
+		var col := Color(1, 1, 1, 0.92)
+		for k in 3:
+			var a0 := -PI / 2.0 + k * TAU / 3.0 - PI / 6.0
+			var pts := PackedVector2Array()
+			for i in 9:
+				var a := a0 + PI / 3.0 * i / 8.0
+				pts.append(c + Vector2(cos(a), sin(a)) * r * 0.32)
+			for i in 9:
+				var a := a0 + PI / 3.0 * (8 - i) / 8.0
+				pts.append(c + Vector2(cos(a), sin(a)) * r)
+			draw_colored_polygon(pts, col)
+		draw_circle(c, r * 0.2, col)
 
 
 class StatBar extends Control:

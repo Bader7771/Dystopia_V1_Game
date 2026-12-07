@@ -121,9 +121,7 @@ static func meshes_by_name(scene: PackedScene) -> Dictionary:
 func _scatter_trees() -> void:
 	var buckets := {}  # key -> Array[Transform3D]
 	var steps := int(IslandMap.SIZE / TREE_CELL)
-	var collider := StaticBody3D.new()
-	collider.name = "TreeColliders"
-	add_child(collider)
+	var colliders := {}   # one StaticBody3D per 64 m chunk, so the WorldStreamer can switch chunks on and off
 	var trunk_shape := CylinderShape3D.new()
 	trunk_shape.radius = 0.32
 	trunk_shape.height = 8.0
@@ -162,7 +160,13 @@ func _scatter_trees() -> void:
 			var cs := CollisionShape3D.new()
 			cs.shape = trunk_shape
 			cs.position = pos + Vector3(0, 4.0, 0)
-			collider.add_child(cs)
+			var ck := Vector2i(int(floor(x / TREE_CHUNK)), int(floor(z / TREE_CHUNK)))
+			if not colliders.has(ck):
+				var body := StaticBody3D.new()
+				body.name = "TreeColliders_%d_%d" % [ck.x, ck.y]
+				add_child(body)
+				colliders[ck] = body
+			(colliders[ck] as StaticBody3D).add_child(cs)
 			var rec := {"pos": pos, "xf": xf, "mesh": meshes[vi], "is_pine": is_pine, "scale": s,
 				"index": buckets[key].xf.size() - 1, "shape": cs, "mmi": null}
 			buckets[key].records.append(rec)
@@ -273,7 +277,7 @@ func _scatter_grass() -> void:
 					var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, 1.0, s))
 					var cc := Color(0.5 * float(rng.randi_range(0, 1)) + rng.randf_range(-0.02, 0.02), clampf(v + rng.randf_range(-0.2, 0.2), 0.0, 1.0), rng.randf_range(0.7, 1.15) * (1.0 + (1.0 - f) * 0.15), 0)
 					# overgrown but trodden: thin on the road and the gravel yard, none under the buildings
-					if map.road_at(x, z) > rng.randf() * 1.15 or MilitaryMonument.blocks_grass(x, z):
+					if map.road_at(x, z) > rng.randf() * 1.15 or MilitaryMonument.blocks_grass(x, z) or ExclusionZone.blocks_grass(x, z):
 						continue
 					xfs.append(Transform3D(basis, Vector3(x, h - 0.04, z)))
 					custom.append(cc)

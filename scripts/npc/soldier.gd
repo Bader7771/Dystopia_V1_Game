@@ -2,8 +2,9 @@ class_name Soldier
 extends CharacterBody3D
 ## Hostile military soldier guarding the Abandoned Military Supply Station.
 ##
-## Built from the shared pieces: the survivor model + Outfit (wearing the military clothing items), the procedural
-## CharacterAnimator (locomotion + two-hand IK on the rifle), the weapon models / sounds, ImpactFX, and the existing
+## Built from the shared pieces: the hazmat-suit model (gas mask, air tank), Universal Animation Library locomotion
+## and death (UalLocomotion / UalLibrary), the player's ArmRig + AK / shotgun HoldProfiles grips for a two-handed,
+## shouldered rifle hold (fingers wrapped on the grip and handguard), the weapon models / sounds, ImpactFX, and the existing
 ## loot window for the body (the dead soldier exposes `inventory` / `display_name` like a LootContainer).
 ##
 ## Behaviour (server only):
@@ -23,8 +24,9 @@ extends CharacterBody3D
 enum State { PATROL, GUARD, ALERT, COMBAT, SEARCH, RETURN, DEAD }
 
 const LAYER := 16                         ## creatures layer: hit by weapons and the interaction ray
-const MODEL := "res://assets/models/character/survivor.glb"
-const OUTFIT := [&"military_helmet", &"kevlar_vest", &"military_jacket", &"camo_pants", &"combat_gloves", &"combat_boots"]
+## Hazmat suit + gas mask + air tank on a UE-mannequin skeleton renamed to the survivor's bone names, so
+## CharacterAnimator drives it the same way (built by tools/blender/make_hazmat_soldier.py).
+const MODEL := "res://assets/models/character/hazmat_soldier.glb"
 const MAX_HEALTH := 110.0
 const WALK := 1.7
 const RUN := 3.8
@@ -63,7 +65,13 @@ var rng := RandomNumberGenerator.new()
 var _visual: Node3D
 var _model: Node3D
 var _skel: Skeleton3D
-var _anim := CharacterAnimator.new()
+var _anim := CharacterAnimator.new()        ## limp fallback pose only
+var _retarget := UalLibrary.Retarget.new()
+var _loco: UalLocomotion
+var _rig := ArmRig.new()
+var _hold := {}                             ## HoldProfiles entry of the carried gun
+var _raise := 0.0                           ## 0 low ready .. 1 shouldered
+var _death_t := -1.0                        ## time into the death clip (-1: alive)
 var _gun_node: Node3D
 var _muzzle: Node3D
 var _flash: OmniLight3D
@@ -132,11 +140,14 @@ func _ready() -> void:
 	_model.rotation.y = PI          # model faces +Z, Godot forward is -Z
 	_visual.add_child(_model)
 	_skel = PlayerBody.find_skeleton(_model)
-	Outfit.prepare(_model, 0, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
-	Outfit.apply(_model, OUTFIT)
 	for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mi.visibility_range_end = 180.0
 	_anim.setup(_skel)
+	_retarget.setup(_skel)
+	_loco = UalLocomotion.new(_retarget.scale)
+	_rig.setup(_skel)
+	_hold = HoldProfiles.get_profile(&"shotgun" if gun == "shotgun" else &"ak47")
 	var g: Dictionary = GUNS[gun]
 	_gun_node = (load(g.model) as PackedScene).instantiate() as Node3D
 	(_skel.get_parent() as Node3D).add_child(_gun_node)
@@ -481,7 +492,7 @@ func _fire() -> void:
 	shots_fired += 1
 	if dmg > 0.0:
 		shots_hit += 1
-		_player.stats.damage(dmg, global_position)
+		_player.stats.damage(dmg, global_position, {"kind": "soldier", "name": "Military soldier"})
 	_fx_fire.rpc(end, near_miss and dmg <= 0.0)
 
 
@@ -624,6 +635,9 @@ func _tick_pose(delta: float) -> void:
 	if not multiplayer.is_server():
 		state = net_state as State
 	if state == State.DEAD:
+		if _death_t >= 0.0:
+			_death_t += delta
+			_play_death(_death_t)
 		return
 	# Cap pose solves independently of the display refresh rate. The host's movement and shot timers stay at physics rate.
 	_pose_elapsed += delta
@@ -632,26 +646,54 @@ func _tick_pose(delta: float) -> void:
 		return
 	var elapsed := _pose_elapsed
 	_pose_elapsed = 0.0
-	var speed := Vector2(velocity.x, velocity.z).length()
+	# model space: the model faces +Z (turned PI under the body), +X is his left
 	var local_v := global_transform.basis.inverse() * velocity
-	_anim.update(elapsed, speed, -1.0 if local_v.z > 0.3 else 1.0, is_on_floor(), false, false, aim_pitch * 0.5, false)
+	var model_v := Vector3(-local_v.x, 0.0, -local_v.z)
+	var raised := state in [State.COMBAT, State.ALERT, State.SEARCH]
+	_raise = move_toward(_raise, 1.0 if raised else 0.0, elapsed * 3.0)
+	var pose := _loco.update(elapsed, model_v, is_on_floor(), 0.0)
+	UalLocomotion.look_pitch(pose, clampf(aim_pitch, -0.7, 0.7) * lerpf(0.2, 0.75, _raise), 0.6)
+	_retarget.apply(pose)
 	_pose_rifle()
 
 
-## Shouldered long gun: grip + handguard placed in skeleton space (+Z forward, +X = his left), both hands IK'd to it.
+## Long gun held in both hands, placed from the posed body (skeleton space: +Z forward, +X his left):
+##   shouldered (combat): sights level with the right eye, cheek on the stock, butt in the shoulder pocket
+##   low ready (patrol):  butt against the right chest, muzzle down and a little across the body
+## The right hand takes the pistol grip, the left the handguard (HoldProfiles grips), fingers curled around them.
 func _pose_rifle() -> void:
-	var g: Dictionary = GUNS[gun]
 	var p := clampf(aim_pitch, -0.7, 0.7)
-	var low := state in [State.PATROL, State.GUARD, State.RETURN]     # muzzle down while relaxed
-	var pitch := -0.45 if low else p
-	var f := Vector3(0.5, sin(pitch) * 0.9, cos(pitch) * 0.866).normalized()
-	var grip := Vector3(-0.14, 1.28 + p * 0.1 - (0.05 if low else 0.0), 0.18)
-	var hand_l: Vector3 = grip + f * float(g.hand)
-	_gun_node.transform = Transform3D(Basis.looking_at(f, Vector3.UP), grip + Vector3(0, -0.02, 0))
-	var pose := _anim.solve_two_hands(_anim.last_rotations, grip + Vector3(0.0, 0.03, -0.04), hand_l + Vector3(0.0, -0.035, 0.0))
-	CharacterAnimator.apply(_skel, pose)
-	# bladed stance: turn the body so the angled rifle points where he looks
-	_visual.rotation.y = -atan2(f.x, f.z)
+	var head := _skel.get_bone_global_pose(_skel.find_bone("head"))
+	var shoulder := _skel.get_bone_global_pose(_skel.find_bone("upperarm_r")).origin
+	var eye := head.origin + head.basis * Vector3(-0.034, 0.075, 0.095)
+	# shouldered
+	var f_aim := Vector3(0.0, sin(p), cos(p))
+	var b_aim := HoldProfiles.gun_pose(Vector3.ZERO, f_aim, Vector3.UP).basis
+	var rear: Vector3 = Vector3(0, 0.0875, -0.215) if gun != "shotgun" else Vector3(0, 0.06, -0.10)
+	var aim_xf := Transform3D(b_aim, eye + f_aim * 0.27 - b_aim * rear)
+	# low ready
+	var f_low := Vector3(0.28, -0.62, 0.75).normalized()
+	var b_low := HoldProfiles.gun_pose(Vector3.ZERO, f_low, Vector3(-0.35, 1, 0.3)).basis
+	var butt := shoulder + Vector3(0.07, -0.13, 0.13)
+	var low_xf := Transform3D(b_low, butt - b_low * Vector3(0, -0.02, 0.33))
+	var item := low_xf.interpolate_with(aim_xf, smoothstep(0.0, 1.0, _raise))
+	var grips: Dictionary = _hold.grips
+	var poles: Dictionary = _hold.poles
+	_rig.solve_arm("r", item * (grips.r as Transform3D), poles.r, 0.55, true)
+	_rig.solve_arm("l", item * (grips.l as Transform3D), poles.l, 0.55, true)
+	_rig.curl("r", _hold.curls.r)
+	_rig.curl("l", _hold.curls.l)
+	# the gun follows the right palm exactly (no gap between hand and grip)
+	_gun_node.transform = _skel.transform * (_rig.palm_xf("r") * (grips.r as Transform3D).affine_inverse())
+	_retarget.sync_followers()
+	_visual.rotation.y = 0.0
+
+
+func _play_death(t: float) -> void:
+	var length := UalLibrary.clip_length(&"Death01")
+	_retarget.apply(UalLibrary.sample(&"Death01", minf(t, length)))
+	if t >= length:
+		_death_t = -1.0   # final pose stays on the skeleton
 
 
 # ================================================================ effects (RPC to every peer)
@@ -714,20 +756,14 @@ func _fx_die(contents: Array) -> void:
 	var tg := create_tween()
 	tg.tween_property(_gun_node, "global_position", rest, 0.5).set_ease(Tween.EASE_IN)
 	tg.parallel().tween_property(_gun_node, "rotation", Vector3(0, rotation.y + 1.3, PI / 2), 0.5)
-	_anim.update(0.5, 0.0, 1.0, true, false, false, 0.0, false)
-	var limp := _anim.last_rotations.duplicate()
-	limp["upperarm_l"] = CharacterAnimator.rx(-0.4) * CharacterAnimator.rz(-1.1)
-	limp["upperarm_r"] = CharacterAnimator.rx(-0.6) * CharacterAnimator.rz(1.2)
-	limp["lowerarm_l"] = CharacterAnimator.rx(0.6)
-	limp["lowerarm_r"] = CharacterAnimator.rx(0.4)
-	limp["head"] = CharacterAnimator.ry(0.5) * CharacterAnimator.rx(0.2)
-	limp["calf_l"] = CharacterAnimator.rx(0.5)
-	CharacterAnimator.apply(_skel, _anim.solve_rotations(limp))
+	# fall with the library's death animation (played in _process), the thud when he hits the ground
+	for side in ["l", "r"]:
+		_rig.curl(side, ArmRig.RELAXED_CURL)
 	_visual.rotation.y = 0.0
-	var tw := create_tween()
-	tw.tween_property(_visual, "rotation:x", PI / 2.0 - 0.06, 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.parallel().tween_property(_visual, "position:y", 0.12, 0.75)
-	tw.tween_callback(func(): Sfx.play_at("body_fall", global_position, 0.0, 0.05))
+	_death_t = 0.0
+	_play_death(0.0)
+	get_tree().create_timer(UalLibrary.clip_length(&"Death01") * 0.6).timeout.connect(
+		func(): Sfx.play_at("body_fall", global_position, 0.0, 0.05))
 	_flash.light_energy = 0.0
 
 

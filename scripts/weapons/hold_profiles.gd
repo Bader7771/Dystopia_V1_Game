@@ -20,6 +20,7 @@ extends RefCounted
 
 const HATCHET_IMPACT := 0.31
 const PICKAXE_IMPACT := 0.40
+const ROCK_IMPACT := 0.38
 
 static var _cache := {}
 
@@ -106,6 +107,32 @@ static func _build() -> void:
 				"events": [[0.16, "swing"], [PICKAXE_IMPACT, "hit"]]},
 		},
 	}
+	# ---------------------------------------------------------------- rock (the castaway's starter tool)
+	# The user's rock model (assets/models/items/rock.glb: ~0.30 x 0.22 x 0.22 m, pivot at its centre, longest side
+	# along item Z) carried low in front in BOTH hands, palms on its left and right sides. The attack is a
+	# two-handed overhead smash: lift up and back, slam forward-down. Item -Z faces the target.
+	_cache[&"rock"] = {
+		"pose": gun_pose(Vector3(0.0, -0.165, -0.5), Vector3(0, -0.3, -1), Vector3.UP),
+		"sprint": [Vector3(0.0, -0.06, 0.06), Vector3(-12, 0, 0)],
+		"grips": {
+			"r": grip(Vector3(0.112, -0.02, 0.01), Vector3(0, 0.35, -1), Vector3(-1, 0.25, 0), 0.0),
+			"l": grip(Vector3(-0.112, -0.02, 0.01), Vector3(0, 0.35, -1), Vector3(1, 0.25, 0), 0.0)},
+		"anchor": "r",
+		"curls": {"r": [0.25, 0.4, 0.45, 0.5, 0.55], "l": [0.25, 0.4, 0.45, 0.5, 0.55]},
+		"poles": {"r": POLE_R, "l": POLE_L},
+		"contact": [ROCK_IMPACT, Vector3(0, -0.02, -0.15)],
+		"world_carry": Vector3(0.0, -0.18, 0.06),
+		"clips": {
+			"attack": {"len": 0.74, "keys": [
+				[0.0, Vector3.ZERO, Vector3.ZERO],
+				[0.2, Vector3(0.0, 0.16, 0.1), Vector3(42, 0, 0)],
+				[0.27, Vector3(0.0, 0.17, 0.09), Vector3(46, 0, 0)],
+				[ROCK_IMPACT, Vector3(0.0, -0.05, -0.17), Vector3(-30, 0, 0)],
+				[0.5, Vector3(0.0, -0.09, -0.12), Vector3(-40, 0, 0)],
+				[0.74, Vector3.ZERO, Vector3.ZERO]],
+				"events": [[0.14, "swing"], [ROCK_IMPACT, "hit"]]},
+		},
+	}
 	# ---------------------------------------------------------------- torch (raised in front, flame up)
 	_cache[&"torch"] = {
 		"pose": tool_pose(Vector3(0.175, -0.15, -0.43), Vector3(-0.16, 1.0, -0.2), Vector3(-0.3, 0.0, -1.0)),
@@ -170,17 +197,20 @@ static func _build() -> void:
 		},
 	}
 	# ---------------------------------------------------------------- M4 carbine (same handling as the AK)
-	# Item space: trigger at the origin, bore along -Z (y 0.032), A2 rear aperture y 0.1045 at z +0.0745,
-	# front post tip y 0.1045 at z -0.346 (tools/blender/m4_model.py).
+	# The user's M4 (tools/blender/make_user_weapons.py --m4), measured in item space: trigger at the origin, bore
+	# along -Z at y 0.073, reflex sight window / front post co-witness at y 0.141. Pistol grip front edge z 0.040
+	# at y -0.03 -> 0.074 at y -0.09 (axis 0, 0.87, -0.5), 4.5 x 4 cm; vertical foregrip: 3.3 cm cylinder straight
+	# down at z -0.227 (y 0.03 .. -0.08) - the left hand holds it; magazine y -0.12 .. -0.04, z -0.12 .. 0.02.
 	var m4: Dictionary = _cache[&"ak47"].duplicate(true)
-	m4.pose = gun_pose(Vector3(0.142, -0.152, -0.285), Vector3(-0.065, 0.02, -1), Vector3(-0.085, 1, 0))
+	m4.pose = gun_pose(Vector3(0.15, -0.19, -0.33), Vector3(-0.065, 0.025, -1), Vector3(-0.085, 1, 0))
 	m4.sprint = [Vector3(-0.025, -0.065, 0.055), Vector3(-17, 31, 13)]
 	m4.grips = {
-		"r": grip(Vector3(0, -0.07, 0.045), Vector3(0, 0.88, -0.47), Vector3(-1, 0, 0), 0.017),
-		"l": grip(Vector3(0.0, 0.020, -0.247), Vector3(0, 0.05, -1), Vector3(0.62, 1, 0), 0.027),
-		"l_mag": grip(Vector3(0.0, -0.1, -0.075), Vector3(0, -0.2, -1), Vector3(1, 0, 0.1), 0.015),
-		"l_bolt": grip(Vector3(0.0, 0.058, 0.1), Vector3(0, 0, 1), Vector3(0.6, -1, 0), 0.008)}
-	m4.ads = gun_pose(Vector3(0.0, -0.1045, -0.2), Vector3(0, 0, -1), Vector3.UP)
+		"r": grip(Vector3(0, -0.04, 0.069), Vector3(0, 0.87, -0.5), Vector3(-1, 0, 0), 0.02),
+		"l": grip(Vector3(0, -0.03, -0.227), Vector3(0, 1, 0.05), Vector3(1, 0, -0.25), 0.017),
+		"l_mag": grip(Vector3(0.0, -0.085, -0.08), Vector3(0, -0.25, -1), Vector3(1, 0, 0.1), 0.017),
+		"l_bolt": grip(Vector3(-0.006, 0.1, 0.045), Vector3(0, 0, 1), Vector3(0.6, -1, 0), 0.008)}
+	m4.curls = {"r": [0.7, 0.32, 1.0, 1.0, 1.0], "l": [0.6, 0.92, 0.95, 0.97, 1.0]}
+	m4.ads = gun_pose(Vector3(0.0, -0.1412, -0.2), Vector3(0, 0, -1), Vector3.UP)
 	m4.recoil_view = Vector3(0.93, 0.84, 0.72)
 	m4.clips.reload.keys = [
 		[0.0, Vector3.ZERO, Vector3.ZERO],
@@ -220,14 +250,19 @@ static func _build() -> void:
 		},
 	}
 	# ---------------------------------------------------------------- revolver
-	# Item space: trigger at the origin, bore along -Z (y 0.038), sight line y 0.058.
+	# Item space: trigger at the origin, bore along -Z (y 0.051), front sight top y 0.083, hammer top y 0.089 (user
+	# model, make_user_weapons.py). Aimed 4 degrees nose-up so the front sight shows over the hammer block.
 	_cache[&"revolver"] = {
-		"pose": gun_pose(Vector3(0.085, -0.153, -0.36), Vector3(-0.028, 0.02, -1), Vector3(-0.06, 1, 0)),
-		"ads": gun_pose(Vector3(0.0, -0.058, -0.37), Vector3(0, 0, -1), Vector3.UP),
+		"pose": gun_pose(Vector3(0.15, -0.135, -0.42), Vector3(-0.055, 0.025, -1), Vector3(-0.12, 1, 0)),
+		"ads": gun_pose(Vector3(0.0, -0.095, -0.37), Vector3(0, 0.07, -1), Vector3.UP),
 		"recoil_view": Vector3(0.78, 1.56, 1.2),
 		"sprint": [Vector3(-0.02, -0.08, 0.06), Vector3(-30, 10, 10)],
-		"grips": {"r": grip(Vector3(0, -0.047, 0.028), Vector3(0, 0.96, -0.29), Vector3(-1, 0, 0), 0.016),
-			"l": grip(Vector3(-0.014, -0.069, 0.014), Vector3(0, 0.86, -0.51), Vector3(1, 0.45, 0.12), 0.024),
+		# measured on the user's model (tools/blender/make_user_weapons.py, trigger at the origin): the handle runs
+		# from y -0.02 to -0.075, its centre line from z 0.045 (top) to 0.067 (butt): 22 deg back, 4.2 x 6 cm.
+		# Right palm on the handle's right side, web high under the hammer, index finger out to the trigger;
+		# the left hand wraps the right fingers from the left, its palm heel filling the handle's left side.
+		"grips": {"r": grip(Vector3(0, -0.046, 0.058), Vector3(0, 0.93, -0.37), Vector3(-1, 0, -0.12), 0.021),
+			"l": grip(Vector3(-0.006, -0.056, 0.044), Vector3(0, 0.9, -0.43), Vector3(1, 0.1, 0.45), 0.03),
 			"l_load": grip(Vector3(-0.044, 0.018, -0.005), Vector3(0, 0, -1), Vector3(0.75, 0.6, 0), 0.016)},
 		"anchor": "r",
 		"curls": {"r": [0.67, 0.26, 0.97, 1.0, 1.0], "l": [0.51, 0.74, 0.82, 0.85, 0.93]},

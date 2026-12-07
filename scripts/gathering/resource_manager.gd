@@ -3,7 +3,8 @@ extends Node3D
 ## Owns every gatherable resource node on the island:
 ##   - trees (one TreeResourceNode per tree of the Vegetation forest)
 ##   - stone deposits (RockResourceNode), placed with the per-session seed
-## and spawns the resource pickups they leave behind.
+## Gathered wood / stone goes straight into the inventory per hit (ResourceNode.hit); spawn_pickups is kept for
+## other callers but nothing gathered is dropped on the ground any more.
 
 const DEPOSIT_COUNT := 70
 
@@ -126,24 +127,11 @@ func fell_tree(tree: TreeResourceNode, dir: Vector3) -> void:
 	var ft := FallingTree.new()
 	add_child(ft)
 	ft.setup(tree.rec.mesh, tree.rec.xf, tree.rec.pos, dir, tree.rec.scale, map)
+	# the wood went into the inventory hit by hit: the fallen trunk only lands (dust, thud) and then fades
 	ft.landed.connect(func(base: Vector3, d: Vector3, length: float) -> void:
-		ImpactFX.tree_impact(self, base, d, length)
-		get_tree().create_timer(1.1).timeout.connect(func() -> void:
-			_spawn_logs(base, d, length, tree.yield_item, tree.yield_amount)))
+		ImpactFX.tree_impact(self, base, d, length))
 	ft.play()
 	_spawn_stump(tree)
-
-
-func _spawn_logs(base: Vector3, dir: Vector3, length: float, item: StringName, total: int) -> void:
-	var n := 3
-	var left := total
-	for i in n:
-		var qty := left if i == n - 1 else int(round(float(total) / n))
-		left -= qty
-		var t := 0.16 + i * 0.13
-		var p := base + dir * length * t
-		p.y = map.height_at(p.x, p.z) + 0.5
-		_spawn_one(item, qty, p, Vector3(rng.randf_range(-0.5, 0.5), 1.2, rng.randf_range(-0.5, 0.5)))
 
 
 func _spawn_stump(tree: TreeResourceNode) -> void:

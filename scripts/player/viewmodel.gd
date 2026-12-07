@@ -783,7 +783,8 @@ func _animate_parts(delta: float) -> void:
 				var showing := arrow_nocked or (_nock_t > 0.45 and can_nock)
 				a.visible = showing
 				if arrow_nocked:
-					var rest := Vector3(-0.02, 0.066, -0.005)
+					var ar: Node3D = parts.get("ArrowRest")
+					var rest := ar.position if ar else Vector3(-0.02, 0.066, -0.005)
 					a.transform = _look(nock, (rest - nock).normalized())
 				elif showing:
 					# arrow in the fingers on the way to the string
@@ -797,12 +798,15 @@ func _animate_parts(delta: float) -> void:
 					parts["cyl_rest"] = cy.transform
 				_cyl_angle = lerpf(_cyl_angle, _cyl_target, 1.0 - exp(-delta * 18.0))
 				var rest: Transform3D = parts.cyl_rest
-				var pivot := Vector3(0, 0.026, 0)    # bore axis of the cylinder (item space)
+				# cylinder axis / crane hinge (item space): marker empties of the model, else the old model's values
+				var ax: Node3D = parts.get("CylinderAxis")
+				var pivot := Vector3(0, ax.position.y, 0) if ax else Vector3(0, 0.026, 0)
 				var spin := Transform3D(Basis(Vector3.BACK, _cyl_angle), pivot) * Transform3D(Basis(), -pivot)
 				var opening := 0.0
 				if clip_name == "reload":
 					opening = smoothstep(0.27, 0.44, clip_t) * (1.0 - smoothstep(1.75, 1.91, clip_t))
-				var hinge := Vector3(-0.012, 0.004, -0.039)
+				var hn: Node3D = parts.get("CylinderHinge")
+				var hinge := hn.position if hn else Vector3(-0.012, 0.004, -0.039)
 				var swing_out := Transform3D(Basis(Vector3.BACK, opening * 1.23), hinge) * Transform3D(Basis(), -hinge)
 				cy.transform = swing_out * spin * rest
 		&"ak47", &"m4":

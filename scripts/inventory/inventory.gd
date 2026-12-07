@@ -49,7 +49,16 @@ func accepts(i: int, id: StringName) -> bool:
 	if not is_equip_slot(i):
 		return true
 	var d: ItemData = Items.get_item(id)
-	return d != null and d.category == ItemData.Category.CLOTHING and EQUIP_START + d.equip_slot == i
+	if d == null or d.category != ItemData.Category.CLOTHING or EQUIP_START + d.equip_slot != i:
+		return false
+	# a one-piece outfit (hazmat suit) covers every clothing slot: nothing is worn with it
+	for j in range(EQUIP_START, slots.size()):
+		if j == i or slots[j] == null:
+			continue
+		var other: ItemData = Items.get_item(slots[j].id)
+		if d.full_body or (other and other.full_body):
+			return false
+	return true
 
 
 ## How many of `id` would fit into storage right now.
@@ -216,7 +225,25 @@ func toggle_equip(i: int) -> bool:
 	var d: ItemData = Items.get_item(s.id)
 	if d.category != ItemData.Category.CLOTHING:
 		return false
-	return transfer(self, i, equip_index(d.equip_slot))
+	var target := equip_index(d.equip_slot)
+	var worn: Array[int] = []
+	for j in range(EQUIP_START, slots.size()):
+		if slots[j] != null and j != target:
+			var wd: ItemData = Items.get_item(slots[j].id)
+			if d.full_body or (wd and wd.full_body):
+				worn.append(j)
+	if not worn.is_empty():
+		# putting on / over a one-piece outfit: everything else worn goes to the backpack first (if it fits)
+		var free: Array[int] = []
+		for j in range(HOTBAR_SIZE, storage_size) + range(HOTBAR_SIZE):
+			if slots[j] == null and j != i:
+				free.append(j)
+		if free.size() < worn.size():
+			return false
+		for k in worn.size():
+			slots[free[k]] = slots[worn[k]]
+			slots[worn[k]] = null
+	return transfer(self, i, target)
 
 
 ## Item ids currently worn.

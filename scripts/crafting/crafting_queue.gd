@@ -78,7 +78,7 @@ func time_left() -> float:
 
 
 func _process(delta: float) -> void:
-	if jobs.is_empty() or Game.state == Game.State.PAUSED or Game.state == Game.State.DEAD:
+	if jobs.is_empty() or Game.state == Game.State.PAUSED or Game.state == Game.State.DEAD or Game.state == Game.State.RESPAWN:
 		return
 	var j := jobs[0]
 	j.progress += delta

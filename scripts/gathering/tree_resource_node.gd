@@ -3,6 +3,9 @@ extends ResourceNode
 ## One conifer of the island forest. The tree itself is an instance in a chunked MultiMesh (see Vegetation);
 ## hits make that instance shake, and felling it hides the instance and hands the mesh to a FallingTree.
 
+## Wood per tree by tool: the starter rock gets 50-60, a hatchet 70-80. A new axe goes here with its range.
+const TREE_YIELDS := {&"stone_hatchet": Vector2i(70, 80), &"rock": Vector2i(50, 60)}
+
 var rec: Dictionary   ## Vegetation tree record: pos, xf, mesh, is_pine, scale, mmi, index, shape
 var _shake_tw: Tween
 
@@ -15,8 +18,10 @@ func _init(record: Dictionary, mgr: ResourceManager, rng: RandomNumberGenerator)
 	max_health = roundf(lerpf(90.0, 135.0, clampf((s - 0.8) / 0.45, 0.0, 1.0)))
 	health = max_health
 	tool = &"stone_hatchet"
+	yields = TREE_YIELDS
 	yield_item = &"wood"
-	yield_amount = int(round(40.0 * s)) + rng.randi_range(0, 8)
+	roll_seed = rng.randi()
+	yield_amount = total_for(tool)
 	(rec.shape as CollisionShape3D).set_meta("resource", self)
 
 

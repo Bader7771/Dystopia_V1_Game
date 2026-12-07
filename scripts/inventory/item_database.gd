@@ -6,7 +6,7 @@ const S := ItemData.Slot
 ## Military clothing reuses the survivor's outfit meshes, recoloured (olive, black...).
 const OUTFIT_TINTS := {
 	&"military_helmet": Color(0.42, 0.46, 0.3), &"kevlar_vest": Color(0.3, 0.33, 0.25),
-	&"military_jacket": Color(0.5, 0.54, 0.36), &"camo_pants": Color(0.5, 0.52, 0.36),
+	&"military_jacket": Color(1, 1, 1), &"camo_pants": Color(0.5, 0.52, 0.36),
 	&"combat_gloves": Color(0.2, 0.2, 0.2), &"combat_boots": Color(0.22, 0.2, 0.18),
 }
 
@@ -21,18 +21,23 @@ func _enter_tree() -> void:
 	_add(&"stone_hatchet", "Stone Hatchet", "A sharpened stone lashed to a wooden handle. Chops trees for wood.", 1, C.TOOL)
 	_add(&"stone_pickaxe", "Stone Pickaxe", "A crude pick for breaking stone deposits into usable stone.", 1, C.TOOL)
 	_add(&"torch", "Torch", "A cloth-wrapped stick. Lights the way at night.", 1, C.LIGHT)
+	_add(&"rock", "Rock", "A fist-sized rock. Bash trees for wood and stone deposits for stone - slower than a real hatchet or pickaxe.", 1, C.TOOL)
 
 	_clothing(&"cloth_facewrap", "Cloth Hood", "A cloth hood with an eye slit and a striped bandana over the nose and mouth.", S.HEAD, "Outfit_facewrap", 2, 0.02)
+	_clothing(&"balaclava", "Face Mask", "A knitted olive face mask with eye and mouth holes. Cheap to make from a little cloth.", S.HEAD, "Outfit_balaclava", 2, 0.01)
 	_clothing(&"canvas_shirt", "Cloth Shirt", "A faded khaki short-sleeved shirt, belted at the waist.", S.TORSO, "Outfit_canvas_shirt", 3, 0.01)
 	_clothing(&"canvas_pants", "Cloth Pants", "Baggy khaki trousers rolled up to the calf.", S.LEGS, "Outfit_canvas_pants", 4, 0.02)
 	_clothing(&"canvas_boots", "Cloth Boots", "Sacking wrapped around the feet and tied at the ankle.", S.FEET, "Outfit_canvas_boots", 3, 0.02)
 	_clothing(&"shirt", "Worn T-Shirt", "A faded cotton T-shirt. Better than nothing against the wind.", S.TORSO, "Outfit_shirt", 3)
-	_clothing(&"jacket", "Field Jacket", "A heavy canvas jacket with deep pockets and a flannel lining.", S.TORSO, "Outfit_jacket", 8, 0.04)
+	_clothing(&"jacket", "Black Jacket", "A heavy black padded jacket, worn open, with a hood folded into the collar.", S.TORSO, "Outfit_heavy_jacket", 8, 0.04)
 	_clothing(&"pants", "Denim Jeans", "Tough denim trousers. Protects your legs from thorns and cold.", S.LEGS, "Outfit_pants", 5, 0.03)
 	_clothing(&"boots", "Leather Boots", "Sturdy leather boots. The island floor is rough on bare feet.", S.FEET, "Outfit_boots", 3, 0.02)
 	_clothing(&"leather_helmet", "Leather Helmet", "Layers of boiled hide stitched into a close cap. Softens blows to the head.", S.HEAD, "Outfit_helmet", 2, 0.1)
 	_clothing(&"hide_vest", "Hide Chest Armour", "A thick plate of hardened animal hide strapped over the chest. Stops claws and teeth.", S.CHEST, "Outfit_vest", 4, 0.18)
 	_clothing(&"leather_gloves", "Leather Gloves", "Rough leather gloves. Warm hands and a better grip on tools.", S.HANDS, "Outfit_gloves", 2, 0.03)
+
+	var bag := _add(&"sleeping_bag", "Sleeping Bag", "A padded cloth bedroll. Place it on flat ground: when you die you can wake up here instead of on a random beach.\nSelect it in the hotbar · LMB place · R rotate · E on it to pick it up again", 1, C.RESOURCE)
+	bag.placeable = true
 
 	var beans := _add(&"canned_beans", "Canned Beans", "A dented tin of beans. Restores 30 food.\nDouble-click or select and left-click to eat.", 10, C.CONSUMABLE)
 	beans.restore = {"food": 30.0}
@@ -100,12 +105,23 @@ func _enter_tree() -> void:
 
 	_clothing(&"military_helmet", "Military Helmet", "A steel combat helmet with a cracked olive shell. Strong protection for the head.", S.HEAD, "Outfit_helmet", 2, 0.16)
 	_clothing(&"kevlar_vest", "Kevlar Vest", "A ballistic plate carrier, scuffed but intact. The best chest protection on the island.", S.CHEST, "Outfit_vest", 4, 0.28)
-	_clothing(&"military_jacket", "Military Jacket", "A camouflage field jacket with reinforced shoulders and elbows.", S.TORSO, "Outfit_jacket", 9, 0.07)
+	_clothing(&"military_jacket", "Military Jacket", "A heavy black padded jacket, army issue, with reinforced shoulders and elbows.", S.TORSO, "Outfit_heavy_jacket", 9, 0.07)
 	_clothing(&"camo_pants", "Camo Pants", "Rip-stop camouflage trousers with knee pads.", S.LEGS, "Outfit_pants", 6, 0.06)
 	_clothing(&"combat_gloves", "Combat Gloves", "Black tactical gloves with hard knuckles.", S.HANDS, "Outfit_gloves", 2, 0.05)
 	_clothing(&"combat_boots", "Combat Boots", "Heavy black military boots with steel toes.", S.FEET, "Outfit_boots", 4, 0.05)
 	for id in [&"military_helmet", &"kevlar_vest", &"military_jacket", &"camo_pants", &"combat_gloves", &"combat_boots"]:
 		_items[id].outfit_tint = OUTFIT_TINTS[id]
+
+	# exclusion zone (the radioactive industrial site, ExclusionZone): blue hazmat suit and low-tier gun materials.
+	# rad_protection sums to 0.95 for the full suit (Radiation.protection); armour stays low: it is not combat gear.
+	# ONE complete suit: hood with visor and gas mask, body, gloves and boots; worn and taken off as one item and
+	# covers every clothing slot (Inventory refuses other clothing while it is worn).
+	_clothing(&"hazmat_suit", "Hazmat Suit", "A complete blue chemical protection suit: hood with a smoked visor and a gas mask, air hoses, rubber gloves and boots, all in one piece.\nCovers the whole body. Radiation protection 95%.", S.TORSO, "Outfit_hazmat_suit", 16, 0.12)
+	_items[&"hazmat_suit"].rad_protection = 0.95
+	_items[&"hazmat_suit"].full_body = true
+	_add(&"gunpowder", "Gunpowder", "Coarse black powder scraped out of old industrial charges. Used for ammunition.", 250, C.RESOURCE)
+	_add(&"metal_pipe", "Metal Pipe", "A short length of thick-walled steel pipe. Makes a good gun barrel.", 10, C.RESOURCE)
+	_add(&"gun_spring", "Gun Spring", "A tempered steel spring. Needed to build simple firearms.", 20, C.RESOURCE)
 
 	var small_kit := _add(&"small_medkit", "Small Medkit", "A compact first-aid kit: dressings, antiseptic, tape. Restores 40 health.\nDouble-click or select and left-click to use.", 5, C.CONSUMABLE)
 	small_kit.restore = {"health": 40.0}
@@ -118,6 +134,9 @@ func _enter_tree() -> void:
 	_items[&"stone_hatchet"].weapon = WeaponData.melee(22.0, 2.7, true)
 	_items[&"stone_pickaxe"].weapon = WeaponData.melee(20.0, 2.7, true)
 	_items[&"torch"].weapon = WeaponData.melee(9.0, 2.5)
+	# the starter rock: short reach, weaker blows (more hits per tree / deposit) and a smaller yield (ResourceNode.yields)
+	_items[&"rock"].weapon = WeaponData.melee(12.0, 2.4, true)
+	_items[&"rock"].weapon.gather_damage = Vector2(12.0, 16.0)
 
 	for id in [&"ak47", &"bow", &"arrow", &"spear", &"rifle_ammo", &"raw_meat", &"animal_hide", &"m4", &"shotgun", &"revolver",
 			&"pistol_ammo", &"shotgun_shells", &"weapon_parts", &"small_medkit", &"large_medkit", &"painkillers"]:

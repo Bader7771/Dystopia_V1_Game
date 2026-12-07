@@ -1,0 +1,11 @@
+PASS  five hazmat items with icons
+PASS  each piece equips in its own existing slot
+PASS  all five pieces are skinned to the survivor's live skeleton
+PASS  first-person arms wear the sleeves and gloves; the hood stays off the camera
+PASS  head, neck and hand skin are hidden under hood, jacket and gloves (hide_regions 7)
+PASS  hair, brows and eyes are hidden under the hood
+PASS  the visor is transparent glass
+PASS  the suited survivor crouches
+PASS  removing the suit hides every piece
+PASS  and removes the protection
+failures: 0

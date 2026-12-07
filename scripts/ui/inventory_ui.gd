@@ -138,7 +138,7 @@ func _rule() -> ColorRect:
 	return r
 
 
-func _button(text: String, size := 15, accent := false) -> Button:
+static func _button(text: String, size := 15, accent := false) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE

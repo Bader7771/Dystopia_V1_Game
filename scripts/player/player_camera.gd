@@ -49,7 +49,7 @@ func _process(delta: float) -> void:
 	var speed := Vector2(movement.x, movement.z).length()
 	var grounded := player.is_on_floor()
 	var target_h := crouch_eye_height if player.is_crouching else eye_height
-	if Game.state != Game.State.DEAD:
+	if Game.state != Game.State.DEAD and Game.state != Game.State.RESPAWN:
 		position.y = move_toward(position.y, target_h, delta * 3.5)
 
 	var target_bob := clampf(speed / player.walk_speed, 0.0, 1.4) if grounded else 0.0

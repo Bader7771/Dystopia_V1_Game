@@ -1,7 +1,11 @@
 class_name RockResourceNode
 extends ResourceNode
 ## A mineable stone deposit: a bare, pale granite boulder (decorative rocks are mossy and darker).
-## Hits chip it and shake it; at zero health it cracks apart into stone pickups.
+## Hits chip it and shake it (each hit puts stone in the inventory); at zero health it crumbles into the ground
+## and is gone for good.
+
+## Stone per deposit by tool: the starter rock gets 30-40, a pickaxe 45-50. A new pick goes here with its range.
+const STONE_YIELDS := {&"stone_pickaxe": Vector2i(45, 50), &"rock": Vector2i(30, 40)}
 
 var body: StaticBody3D
 var mesh_inst: MeshInstance3D
@@ -20,8 +24,10 @@ func _init(b: StaticBody3D, mi: MeshInstance3D, mgr: ResourceManager, rng: Rando
 	max_health = roundf(lerpf(110.0, 160.0, size))
 	health = max_health
 	tool = &"stone_pickaxe"
+	yields = STONE_YIELDS
 	yield_item = &"stone"
-	yield_amount = int(lerpf(30.0, 50.0, size)) + rng.randi_range(0, 6)
+	roll_seed = rng.randi()
+	yield_amount = total_for(tool)
 	body.set_meta("resource", self)
 
 
@@ -58,4 +64,3 @@ func _on_destroyed(_from: Vector3) -> void:
 		mesh_inst.transform = Transform3D(xf0.basis.scaled(Vector3.ONE * (1.0 - 0.55 * t)), xf0.origin + Vector3(randf_range(-0.03, 0.03), -0.7 * t * t, randf_range(-0.03, 0.03)))
 		, 0.0, 1.0, 0.9).set_ease(Tween.EASE_IN)
 	tw.tween_callback(body.queue_free)
-	manager.spawn_pickups(yield_item, yield_amount, 3, center, 0.9)

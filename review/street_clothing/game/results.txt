@@ -1,0 +1,13 @@
+PASS  both jacket items wear the new heavy jacket (the old green Outfit_jacket model is no longer used)
+PASS  no green recolour on the jacket
+PASS  balaclava: a head item with an icon
+PASS  the old cloth hood is kept
+PASS  balaclava is a cheap cloth recipe ({ &"cloth": 3 })
+PASS  jacket and balaclava are skinned to the survivor's live skeleton
+PASS  the old green jacket is not drawn
+PASS  only the arm skin under the sleeves is hidden: the chest shows through the open front (hide_regions 8)
+PASS  eyes and brows stay visible through the balaclava's eye holes
+PASS  first-person arms wear the sleeves; the balaclava stays off the camera
+PASS  first person keeps the arm inside the sleeve (no hollow sleeve at the view cut; hide_regions 0)
+PASS  taking them off hides both pieces
+failures: 0

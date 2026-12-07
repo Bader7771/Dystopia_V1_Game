@@ -1,7 +1,7 @@
 class_name FallingTree
 extends Node3D
 ## Visual of a felled tree: creaks and leans, falls with accelerating rotation about its base, thumps into the
-## ground with a small rebound, rests, then sinks away while its wood is left behind as pickups.
+## ground with a small rebound, rests, then sinks away (its wood was already gathered hit by hit; nothing is left).
 
 signal landed(base: Vector3, dir: Vector3, length: float)
 

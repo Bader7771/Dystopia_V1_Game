@@ -1,5 +1,5 @@
 class_name MilitaryMonument
-extends Node3D
+extends MonumentSite
 ## The Abandoned Military Supply Station: a fenced gravel yard in the east meadow (IslandMap.MONUMENT), reached by
 ## the dirt road from the old campfire clearing. Built only from the generated models in assets/models/monument
 ## (tools/blender/make_monument.py) plus the three military crate models.
@@ -11,8 +11,16 @@ extends Node3D
 ##   lattice tower with dish (SE corner), power pylon (NW corner), broken concrete walls, barrels, pallets, rubble
 ## Everything is fixed (not per session) so the map and every player see the same monument. Loot crates are
 ## MilitaryCrate nodes: their contents are rolled by the server and respawn on a timer.
+##
+## Streaming (driven by the WorldStreamer): the monument is two layers.
+##   core   - always resident: crates (contents, respawn timers), soldiers (health, state, corpses), the spawner and
+##            FarProxy, one merged low-detail mesh of the buildings and walls with 64 px textures (a few draw calls).
+##   detail - every structure, fence panel and prop with full textures and colliders. Loaded on a worker thread when
+##            somebody comes within DETAIL_LOAD m, instanced a few pieces per frame, freed again when everybody is
+##            beyond DETAIL_UNLOAD m. Built synchronously if somebody is already within DETAIL_REQUIRED m (soldiers
+##            wake at 170 m and need its colliders). Gameplay state never lives in the detail layer, so unloading it
+##            can never reset, duplicate or lose anything.
 
-const DIR := "res://assets/models/monument/"
 const YARD_FENCE := Vector2(29.3, 25.3)     # perimeter fence line (inside the levelled yard)
 const GATE_Z := Vector2(-3.6, 6.6)          # west-side opening
 
@@ -141,29 +149,25 @@ const FOOTPRINTS := {
 ## Chain-link panels: soldiers see and shoot through these (players still collide with them).
 static var see_through: Array[RID] = []
 
-var map: IslandMap
 var crates: Array[MilitaryCrate] = []
 var soldiers: Array = []                  ## per slot: the Soldier, or null while waiting to respawn
 var _respawn_at: Array[float] = []
 var _check_t := 0.0
 var _spawner: MultiplayerSpawner
 var _gen := 0
-var _scenes := {}
-var _shapes := {}
 
 
 func build(island: IslandMap) -> void:
 	map = island
+	center = IslandMap.MONUMENT
 	var t := Time.get_ticks_msec()
 	see_through.clear()
-	position = Vector3(IslandMap.MONUMENT.x, 0.0, IslandMap.MONUMENT.y)
-	var structures := _group("Structures")
 	for s in STRUCTURES:
-		_put(structures, s[0], s[1], s[2], s[3], s[4], s[5], 0.0, 600.0)
-	_perimeter(_group("Perimeter"))
-	var props := _group("Props")
+		_plan.append(["Structures", s[0], s[1], s[2], s[3], s[4], s[5], 0.0, 600.0])
+	_perimeter()
 	for p in PROPS:
-		_put(props, p[0], p[1], p[2], p[3], p[4], p[5], p[6], 220.0)
+		_plan.append(["Props", p[0], p[1], p[2], p[3], p[4], p[5], p[6], 220.0])
+	_build_layers()
 	var loot := _group("Crates")
 	for i in CRATES.size():
 		var c: Array = CRATES[i]
@@ -234,64 +238,18 @@ func _player_near(r: float) -> bool:
 	return false
 
 
-func _group(nm: String) -> Node3D:
-	var g := Node3D.new()
-	g.name = nm
-	add_child(g)
-	return g
+func _collider_added(model: String, body: StaticBody3D) -> void:
+	if model == "fence":
+		see_through.append(body.get_rid())
 
 
-## Ground height at a local position (the yard is exactly flat; props just outside it follow the terrain).
-func _ground(lx: float, lz: float) -> float:
-	return map.height_at(IslandMap.MONUMENT.x + lx, IslandMap.MONUMENT.y + lz)
-
-
-func _put(parent: Node3D, model: String, lx: float, lz: float, yaw: float, y_off: float, collide: String, tilt: float, vis: float) -> Node3D:
-	if not _scenes.has(model):
-		_scenes[model] = load(DIR + model + ".glb")
-	var n := (_scenes[model] as PackedScene).instantiate() as Node3D
-	n.name = model.capitalize().replace(" ", "")
-	var basis := Basis(Vector3.UP, deg_to_rad(yaw)) * Basis(Vector3.RIGHT, deg_to_rad(tilt))
-	n.transform = Transform3D(basis, Vector3(lx, _ground(lx, lz) + y_off, lz))
-	parent.add_child(n)
-	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
-		var helper := String(mi.name).begins_with("COL")
-		mi.visible = not helper
-		mi.visibility_range_end = vis
-		if collide == "none" and not helper:
-			continue
-		var body := StaticBody3D.new()
-		var cs := CollisionShape3D.new()
-		var shape_kind := "tri" if helper else ("box" if model == "fence" else collide)
-		cs.shape = _shape(mi.mesh, shape_kind)
-		if shape_kind == "box":
-			cs.position = mi.mesh.get_aabb().get_center()
-		if String(mi.name) == "COLStairs":
-			# the stair ramp sits below the tread nosings (0.2 m lips the player can't step over): push it 0.45 m
-			# out along the stair run so it rides just above every tread edge, ending level with the deck
-			body.position = Vector3(0.0, 0.0, 0.45)
-		body.add_child(cs)
-		mi.add_child(body)
-		if model == "fence":
-			see_through.append(body.get_rid())
-	return n
-
-
-func _shape(mesh: Mesh, kind: String) -> Shape3D:
-	var key := "%d_%s" % [mesh.get_instance_id(), kind]
-	if not _shapes.has(key):
-		if kind == "box":
-			var panel := BoxShape3D.new()
-			panel.size = mesh.get_aabb().size
-			_shapes[key] = panel
-		else:
-			_shapes[key] = mesh.create_trimesh_shape() if kind == "tri" else mesh.create_convex_shape(true, true)
-	return _shapes[key]
+func _detail_reset() -> void:
+	see_through.clear()
 
 
 ## Chain-link fence round the yard in 3 m panels; some panels replaced by broken concrete, some leaning, a few
 ## missing with rubble in the gap. Fixed seed: the same fence for everyone.
-func _perimeter(parent: Node3D) -> void:
+func _perimeter() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
 	var fx := YARD_FENCE.x
@@ -320,19 +278,19 @@ func _perimeter(parent: Node3D) -> void:
 				continue                                   # west gate opening
 			var r := rng.randf()
 			if r < 0.07 and k < n - 2:
-				_put(parent, "wall_a", p.x + d.x * 4.0, p.y + d.y * 4.0, yaw, 0.0, "tri", 0.0, 400.0)
+				_plan.append(["Perimeter", "wall_a", p.x + d.x * 4.0, p.y + d.y * 4.0, yaw, 0.0, "tri", 0.0, 400.0])
 				skip = 1
 			elif r < 0.15:
-				_put(parent, "wall_b", p.x + d.x * 1.0, p.y + d.y * 1.0, yaw, 0.0, "tri", 0.0, 400.0)
+				_plan.append(["Perimeter", "wall_b", p.x + d.x * 1.0, p.y + d.y * 1.0, yaw, 0.0, "tri", 0.0, 400.0])
 			elif r < 0.21:
-				_put(parent, "rubble", mid.x, mid.y, rng.randf() * 360.0, 0.0, "tri", 0.0, 220.0)
+				_plan.append(["Perimeter", "rubble", mid.x, mid.y, rng.randf() * 360.0, 0.0, "tri", 0.0, 220.0])
 			elif r < 0.30:
-				_put(parent, "fence", p.x, p.y, yaw, -0.12, "tri", rng.randf_range(-16.0, -9.0) if rng.randf() < 0.5 else rng.randf_range(9.0, 16.0), 300.0)
+				_plan.append(["Perimeter", "fence", p.x, p.y, yaw, -0.12, "tri", rng.randf_range(-16.0, -9.0) if rng.randf() < 0.5 else rng.randf_range(9.0, 16.0), 300.0])
 			else:
-				_put(parent, "fence", p.x, p.y, yaw, 0.0, "tri", 0.0, 300.0)
+				_plan.append(["Perimeter", "fence", p.x, p.y, yaw, 0.0, "tri", 0.0, 300.0])
 	# gate posts: a wall stub either side of the opening
-	_put(parent, "wall_b", -fx, GATE_Z.x + 1.1, 90.0, 0.0, "tri", 0.0, 400.0)
-	_put(parent, "wall_b", -fx, GATE_Z.y + 2.0, 90.0, 0.0, "tri", 0.0, 400.0)
+	_plan.append(["Perimeter", "wall_b", -fx, GATE_Z.x + 1.1, 90.0, 0.0, "tri", 0.0, 400.0])
+	_plan.append(["Perimeter", "wall_b", -fx, GATE_Z.y + 2.0, 90.0, 0.0, "tri", 0.0, 400.0])
 
 
 # ---------------------------------------------------------------- static queries (vegetation, map)

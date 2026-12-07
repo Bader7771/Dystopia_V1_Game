@@ -1,0 +1,37 @@
+PASS  the exclusion zone and the radiation system exist
+PASS  the military monument is still where it was
+PASS  the zone lies across the island from the military station (direction dot -0.84)
+PASS  the yard is levelled (8.65 m) and above the sea
+PASS  the road from the camp reaches the zone on dry land
+PASS  scatter keeps clear of the yard and the new road
+PASS  9 industrial crates / lockers placed
+PASS  zone detail layer built
+PASS  every crate rests on a floor / ground (9/9)
+PASS  no guns, rifle ammo, military armour or unknown items in 12000 rolls
+PASS  every decontamination locker holds exactly one hazmat piece
+PASS  supply crates yield gunpowder, metal fragments, pipes, springs and (rarely) weapon parts
+INFO  standard supply crate: gunpowder in 70% of fills
+PASS  the server filled every crate at start
+PASS  zone materials craft into the revolver / ammunition (existing crafting)
+PASS  no recipe for the military rifles
+PASS  an industrial crate opens with E (normal loot UI)
+PASS  hall and waste basin are hot (5 rad/s)
+PASS  gate, decontamination block and container are free of radiation
+PASS  no radiation at the military station or the camp
+PASS  radiation covers only part of the yard (43%)
+PASS  5 s unprotected in the hottest spot: exposure 25, no damage yet
+PASS  standing unprotected in the hottest spot takes 80 s to kill (never instant)
+PASS  radiation damage is gradual (max 0.38 hp per tick)
+PASS  death cause reads 'Died of radiation poisoning'
+PASS  respawn clears the exposure
+PASS  protection: jacket + trousers 51%, full suit 95%
+PASS  full suit: a minute in the hottest spot stays below the sickness threshold (15)
+PASS  partial suit: 30 s in the hottest spot reaches 73 (between naked and full)
+PASS  exposure decays after leaving (73 -> 41 in 20 s)
+PASS  live: entering the hall starts exposure (10.7, +5.0/s)
+PASS  the HUD shows the radiation indicator
+PASS  protection comes from the server's view of the worn items, not from the client (rate 5.00, prot 0.00, pos (-11.4, 8.8, -6.0))
+PASS  live: full suit cuts the hall to +0.25/s
+PASS  live: taking the jacket off lets more through (+1.75/s)
+PASS  live: at the gate the dose falls (36.6)
+failures: 0

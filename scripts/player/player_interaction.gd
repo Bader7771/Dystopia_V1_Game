@@ -26,10 +26,9 @@ var _wrong_tool_t := 0.0
 
 
 func _ready() -> void:
-	# a castaway's start: the three basic tools, nothing else
-	inventory.add_item(&"stone_hatchet", 1)
-	inventory.add_item(&"stone_pickaxe", 1)
-	inventory.add_item(&"torch", 1)
+	# a castaway's start (Rust Legacy): one rock, nothing else - hatchet and pickaxe are crafted
+	for e in PlayerController.RESPAWN_KIT:
+		inventory.add_item(e[0], e[1])
 	inventory.changed.connect(_refresh_held)
 	select_slot(0)
 
@@ -118,34 +117,37 @@ func _set_target(res: ResourceNode, inter: Node, dist: float) -> void:
 
 # ---------------------------------------------------------------- gathering
 
-## A tool swing connected (WeaponController): chop / mine the resource under the crosshair.
-## Returns true if a resource node took the hit.
+## A tool swing connected (WeaponController): chop / mine the resource under the crosshair. What the hit earns
+## goes straight into the inventory ("+14 Wood"). Returns true if a resource node took the hit.
 func gather_hit(tool: StringName, hit: Dictionary, dmg_range: Vector2) -> bool:
 	var cam_pos := player.head.camera.global_position
 	var res := ResourceNode.from_hit(hit.collider, hit.shape)
 	if res == null or not res.alive:
 		return false
-	if res.tool == tool:
-		res.hit(randf_range(dmg_range.x, dmg_range.y), hit.position, hit.normal, cam_pos)
+	if res.accepts(tool):
+		var got := res.hit(randf_range(dmg_range.x, dmg_range.y), hit.position, hit.normal, cam_pos, tool)
+		if got > 0:
+			give(res.yield_item, got, {}, Game.Note.HARVEST)
 		target_changed.emit()
 	else:
 		Sfx.play_at("wrong_tool", hit.position, -4.0)
 		if _wrong_tool_t <= 0.0:
 			_wrong_tool_t = 2.5
 			var need: ItemData = Items.get_item(res.tool)
-			Game.toast("Requires a %s" % need.display_name, need.icon, Game.Note.WARN)
+			Game.toast("Requires a %s" % res.tools_text(), need.icon, Game.Note.WARN)
 	return true
 
 
 # ---------------------------------------------------------------- items
 
 ## Put items into the inventory with a HUD notification. Returns how many were taken (0 if full).
-func give(id: StringName, qty: int, extra := {}) -> int:
+## `kind` HARVEST: one small notice per gathering hit (not merged with the previous one).
+func give(id: StringName, qty: int, extra := {}, kind: int = Game.Note.GAIN) -> int:
 	var d: ItemData = Items.get_item(id)
 	var left := inventory.add_item(id, qty, extra)
 	var got := qty - left
 	if got > 0:
-		Game.toast("+%d %s" % [got, d.display_name] if d.max_stack > 1 else "+ %s" % d.display_name, d.icon, Game.Note.GAIN)
+		Game.toast("+%d %s" % [got, d.display_name] if d.max_stack > 1 else "+ %s" % d.display_name, d.icon, kind)
 	if left > 0:
 		Game.toast("Inventory full", null, Game.Note.WARN)
 	return got

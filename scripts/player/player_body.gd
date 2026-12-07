@@ -7,7 +7,9 @@ extends Node3D
 
 const MODEL := "res://assets/models/character/survivor.glb"
 
-var animator := CharacterAnimator.new()
+var animator := CharacterAnimator.new()     ## gait phase for camera / viewmodel bob, wake-up posing
+var retarget := UalLibrary.Retarget.new()   ## Universal Animation Library clips on the survivor skeleton
+var locomotion: UalLocomotion
 var shadow_root: Node3D
 var view_arms: Node3D
 var viewmodel: Viewmodel
@@ -22,6 +24,9 @@ var _world_moving_parts: Dictionary[String, Node3D] = {}
 var _world_item_id: StringName = &""
 var _world_item_pose := Transform3D.IDENTITY
 var held_root: Node3D       ## the first-person item (child of the viewmodel)
+var dying := false          ## death clip playing / lying dead: the full body is shown, its outfit is frozen
+var _death_t := 0.0
+var _pending_outfit = null
 
 @onready var player: PlayerController = get_parent()
 
@@ -39,6 +44,8 @@ func _ready() -> void:
 	view_arms = viewmodel.arms
 	held_root = viewmodel.item_root
 	animator.setup(shadow_skel)
+	retarget.setup(shadow_skel)
+	locomotion = UalLocomotion.new(retarget.scale)
 	_world_rig.setup(shadow_skel)
 	_previous_yaw = player.rotation.y
 	player.landed.connect(animator.land)
@@ -68,6 +75,9 @@ static func find_skeleton(n: Node) -> Skeleton3D:
 
 ## Show the worn clothing on the world body and the first-person arms.
 func apply_outfit(worn: Array) -> void:
+	if dying:
+		_pending_outfit = worn     # the dead body keeps what it wore; applied on respawn
+		return
 	Outfit.apply(shadow_root, worn)
 	Outfit.apply(view_arms, worn)
 
@@ -109,7 +119,31 @@ func reach_down() -> void:
 		_reach_time = 0.48
 
 
+## Death: the full body is rendered and plays the library death clip (falls backwards), arms / held item hidden.
+func play_death() -> void:
+	dying = true
+	_death_t = 0.0
+	set_cinematic(true)
+	if _world_item:
+		_world_item.visible = false
+	get_tree().create_timer(UalLibrary.clip_length(&"Death01") * 0.6, false).timeout.connect(
+		func(): if dying: Sfx.play_at("body_fall", global_position, 0.0, 0.05))
+
+
+func stop_death() -> void:
+	dying = false
+	set_cinematic(false)
+	if _pending_outfit != null:
+		var worn: Array = _pending_outfit
+		_pending_outfit = null
+		apply_outfit(worn)
+
+
 func _process(delta: float) -> void:
+	if dying:
+		_death_t += delta
+		retarget.apply(UalLibrary.sample(&"Death01", minf(_death_t, UalLibrary.clip_length(&"Death01") - 0.001)))
+		return
 	if cinematic:
 		_previous_yaw = player.rotation.y
 		return
@@ -130,7 +164,11 @@ func _process(delta: float) -> void:
 	animator.swing = viewmodel.attack_progress
 	animator.update_player(delta, motion, velocity.y, grounded, floor_up, crouch, player.head.pitch,
 		yaw_rate, viewmodel.item_id, reach, viewmodel.body_weapon_motion())
-	animator.apply_player(shadow_skel)
+	var pose := locomotion.update(delta, motion, grounded, crouch)
+	UalLocomotion.look_pitch(pose, player.head.pitch * 0.75)
+	if reach > 0.0:
+		pose.rotate_subtree("DEF-spine.001", Quaternion(Vector3.RIGHT, reach * 0.35))
+	retarget.apply(pose)
 	_pose_world_item(delta)
 
 
@@ -151,9 +189,7 @@ func _pose_world_item(delta: float) -> void:
 			Outfit.set_shadow(_world_item, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 			_world_item_pose = shadow_skel.global_transform.affine_inverse() * viewmodel.item_root.global_transform
 	if _world_item == null:
-		_world_rig.curl("l", ArmRig.RELAXED_CURL)
-		_world_rig.curl("r", ArmRig.RELAXED_CURL)
-		return
+		return   # empty hands: the library clip animates the arms and fingers
 	var to_skel := shadow_skel.global_transform.affine_inverse()
 	var camera_to_skel := to_skel * viewmodel.global_transform
 	var profile := viewmodel.profile

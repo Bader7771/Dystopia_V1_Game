@@ -1,0 +1,12 @@
+PASS  ONE hazmat suit item (with icon); no separate hood / jacket / trousers / gloves / boots items
+PASS  the suit is worn as one item
+PASS  and drawn as one mesh (1 hazmat meshes visible)
+PASS  the suit is skinned to the survivor's live skeleton
+PASS  first-person arms draw only the suit's sleeves and gloves
+PASS  head, neck and hand skin are hidden under the suit's hood and gloves (hide_regions 7)
+PASS  hair, brows and eyes are hidden under the hood
+PASS  the visor is transparent glass
+PASS  the suited survivor crouches
+PASS  removing the suit hides it completely
+PASS  and removes the protection
+failures: 0

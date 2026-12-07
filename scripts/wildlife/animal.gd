@@ -19,6 +19,9 @@ const LAYER := 16                     ## physics layer 5: creatures
 const SHELL_DIST := 32.0              ## fur shells only up close
 const ANIM_DIST := 150.0
 const THINK_FAR := 120.0
+const PHYS_LOD_DIST := 70.0            ## beyond this, calm animals step their physics every PHYS_LOD_STEP frames
+const PHYS_LOD_STEP := 3
+const MONUMENT_KEEP_OUT := 6.0         ## metres around the military yard that wandering animals avoid
 
 static var _strand_tex: Texture2D
 static var _clump_tex: Texture2D
@@ -53,6 +56,8 @@ var _attack_t := -1.0
 var _attack_cd := 0.0
 var _hit_done := false
 var _stuck_t := 0.0
+var _lod_acc := 0.0
+var _lod_n := 0
 var _stuck_from := Vector3.ZERO
 var _detour := Vector3.ZERO
 var _detour_t := 0.0
@@ -284,7 +289,22 @@ func _die() -> void:
 	_despawn_t = 300.0
 
 
+## Debug: per-animal physics time (usec) since last read, filled only while `profile` is true (autotest).
+static var profile := false
+static var prof := {}
+
+
 func _physics_process(delta: float) -> void:
+	if profile:
+		var t0 := Time.get_ticks_usec()
+		_physics_step(delta)
+		var key := "%s@(%d,%d,%d) st%d" % [species.id, global_position.x, global_position.y, global_position.z, state]
+		prof[key] = prof.get(key, 0) + Time.get_ticks_usec() - t0
+		return
+	_physics_step(delta)
+
+
+func _physics_step(delta: float) -> void:
 	if Game.state == Game.State.PAUSED or Game.state == Game.State.LOADING:
 		return
 	_player = Game.player as PlayerController
@@ -294,6 +314,15 @@ func _physics_process(delta: float) -> void:
 	if state == State.DEAD:
 		_dead_update(delta)
 		return
+	# physics LOD: distant animals that are not hunting / fleeing / fighting move at a lower step rate
+	# (they are small on screen; the island-walk profile showed ~0.3 ms per wolf per step otherwise)
+	if _player_dist > PHYS_LOD_DIST and not (state in [State.CHASE, State.ATTACK, State.FLEE]):
+		_lod_acc += delta
+		_lod_n += 1
+		if (_lod_n + get_instance_id()) % PHYS_LOD_STEP != 0:
+			return
+		delta = _lod_acc
+	_lod_acc = 0.0
 	var far := _player_dist > THINK_FAR
 	_think_t -= delta
 	if _think_t <= 0.0:
@@ -463,7 +492,8 @@ func _resolve_attack() -> void:
 	var reach := species.attack_range + species.body_length * 0.45 + 0.35
 	var facing := (-global_basis.z).dot(to.normalized())
 	if to.length() <= reach and facing > 0.45 and absf(_player.global_position.y - global_position.y) < 1.6:
-		_player.stats.damage(rng.randf_range(species.attack_damage.x, species.attack_damage.y), global_position)
+		_player.stats.damage(rng.randf_range(species.attack_damage.x, species.attack_damage.y), global_position,
+			{"kind": String(species.id) if species.id in [&"wolf", &"bear"] else "animal", "name": species.display_name})
 
 
 func _face(p: Vector3, delta: float) -> void:
@@ -512,7 +542,14 @@ func _move(delta: float) -> void:
 		_face(global_position + hv, delta)
 	else:
 		_yaw_rate = lerpf(_yaw_rate, 0.0, delta * 5.0)
-	move_and_slide()
+	# move_and_slide integrates over one physics step: scale for the steps a LOD tick covers
+	var k := delta / get_physics_process_delta_time()
+	if k > 1.01:
+		velocity *= k
+		move_and_slide()
+		velocity /= k
+	else:
+		move_and_slide()
 
 
 ## Feeler rays at chest height: bend the wanted direction around trees and rocks, keep away from water and cliffs.
@@ -534,6 +571,9 @@ func _steer(dir: Vector3) -> Vector3:
 		if map:
 			var h := map.height_at(ahead.x, ahead.z)
 			ground_ok = h > IslandMap.SEA_LEVEL + 1.0 and map.normal_at(ahead.x, ahead.z).y > 0.72
+			# wanderers keep out of the military yard (chasing still follows the player in)
+			if state != State.CHASE and map.near_monument(ahead.x, ahead.z, MONUMENT_KEEP_OUT * 0.5):
+				ground_ok = false
 		var score := clear / look - absf(a) * 0.35 - (0.0 if ground_ok else 1.5)
 		if score > best_score:
 			best_score = score
@@ -551,7 +591,8 @@ func _random_spot_near(c: Vector3, r: float) -> Vector3:
 		if map == null:
 			return p
 		var h := map.height_at(p.x, p.z)
-		if h > IslandMap.SEA_LEVEL + 1.5 and map.normal_at(p.x, p.z).y > 0.8 and map.is_inside(p.x, p.z, 25.0):
+		if h > IslandMap.SEA_LEVEL + 1.5 and map.normal_at(p.x, p.z).y > 0.8 and map.is_inside(p.x, p.z, 25.0) \
+				and not map.near_monument(p.x, p.z, MONUMENT_KEEP_OUT):
 			return Vector3(p.x, h, p.z)
 	return c
 

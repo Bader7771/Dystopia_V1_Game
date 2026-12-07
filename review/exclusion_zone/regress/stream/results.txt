@@ -1,0 +1,50 @@
+PASS  world streamer is running
+PASS  monument detail is loaded and drawn in the yard
+INFO  detail layer: [14, 65, 55] pieces, 49 see-through fence bodies
+PASS  took a stack out of a monument crate ({ "id": &"pistol_ammo", "qty": 19 })
+PASS  a soldier was killed
+INFO  snapshot: 29 crates, 5 soldiers (1 dead), 857 trees alive, 69 deposits alive, 0 pickups, 13 animals
+INFO  farthest land from the monument: (-200.0, -56.0), 342 m
+PASS  monument detail unloads when everybody is far away
+INFO  process footprint at the monument 1918 MiB, far away (detail unloaded) 1845 MiB
+INFO  GPU texture memory at the monument 1019.6 MiB, far away 926.8 MiB (92.8 MiB freed); buffers 115.5 -> 110.6 MiB
+PASS  unloading the monument detail frees its textures (>20 MiB)
+PASS  the monument chunk's colliders are off while nobody is near
+PASS  fence see-through list cleared with the detail layer
+PASS  a second player at the monument makes the server load its detail layer
+PASS  the monument chunk's colliders are on for the second player
+PASS  this peer's camera is far away: the detail layer is not drawn here
+PASS  the far player does not unload what the second player needs
+PASS  detail unloads again once the second player has left
+DRIVE 326 m at 25 m/s:  78.9 fps | frame 12.67 avg / 14.91 p95 / 15.34 p99 / 120.3 worst (at (-200.0, -56.0)) | 1 hitches >33ms, 1 >50ms
+STREAM after-drive         98.1 fps | frame 10.20 avg / 10.37 p95 /  10.8 worst | render-CPU 0.68 | physics 0.44 ms |  563 draws,  651k tris,  881 objects drawn | RAM 1997 MiB footprint, 296 MiB RSS, 291 MiB static, 1376 MiB video (969 tex, 115 buf) | nodes 6046, objects 12766 | colliders 1721 shapes / 803 bodies, physics active 1, pairs 26 | meshes 1182, multimeshes 1318 (109k inst) | soldiers awake 4, animals active 0 | chunks near 9 / medium 26 / far 29, colliders on in 35 chunks (471 bodies, 1391 shapes), queue 0, animals suspended 11, switches 157 (max 0.80 ms), monument READY (loads 2, unloads 2, detail drawn)
+PASS  detail streamed back in on the way to the monument
+PASS  no synchronous (hitching) detail build was needed at 25 m/s
+DRIVE 323 m at 40 m/s:  82.1 fps | frame 12.18 avg / 14.89 p95 / 15.50 p99 /  36.9 worst (at (109.0, 35.0)) | 1 hitches >33ms, 0 >50ms
+STREAM after-drive        118.2 fps | frame  8.46 avg /  8.99 p95 /   9.5 worst | render-CPU 0.37 | physics 1.14 ms |   83 draws,  321k tris,  110 objects drawn | RAM 1997 MiB footprint, 280 MiB RSS, 291 MiB static, 1376 MiB video (969 tex, 115 buf) | nodes 6046, objects 12776 | colliders 835 shapes / 381 bodies, physics active 1, pairs 25 | meshes 1045, multimeshes 1318 (109k inst) | soldiers awake 0, animals active 0 | chunks near 8 / medium 17 / far 39, colliders on in 25 chunks (49 bodies, 503 shapes), queue 0, animals suspended 7, switches 199 (max 0.80 ms), monument READY (loads 2, unloads 2, proxy drawn)
+DRIVE 324 m at 40 m/s:  79.2 fps | frame 12.63 avg / 14.89 p95 / 15.41 p99 /  87.8 worst (at (-199.0, -56.0)) | 1 hitches >33ms, 1 >50ms
+STREAM after-drive         95.8 fps | frame 10.44 avg / 10.81 p95 /  11.4 worst | render-CPU 0.71 | physics 0.56 ms |  594 draws,  701k tris,  874 objects drawn | RAM 2000 MiB footprint, 293 MiB RSS, 291 MiB static, 1376 MiB video (943 tex, 115 buf) | nodes 6046, objects 12780 | colliders 1721 shapes / 803 bodies, physics active 1, pairs 27 | meshes 1182, multimeshes 1318 (109k inst) | soldiers awake 4, animals active 0 | chunks near 9 / medium 25 / far 30, colliders on in 34 chunks (471 bodies, 1391 shapes), queue 0, animals suspended 11, switches 240 (max 0.80 ms), monument READY (loads 3, unloads 3, detail drawn)
+DRIVE 323 m at 40 m/s:  82.0 fps | frame 12.20 avg / 14.86 p95 / 15.40 p99 /  52.4 worst (at (109.0, 35.0)) | 1 hitches >33ms, 1 >50ms
+STREAM after-drive        119.3 fps | frame  8.38 avg /  8.71 p95 /   9.0 worst | render-CPU 0.38 | physics 0.78 ms |   83 draws,  321k tris,  110 objects drawn | RAM 1999 MiB footprint, 280 MiB RSS, 291 MiB static, 1376 MiB video (943 tex, 115 buf) | nodes 6046, objects 12780 | colliders 835 shapes / 381 bodies, physics active 1, pairs 25 | meshes 1045, multimeshes 1318 (109k inst) | soldiers awake 0, animals active 0 | chunks near 8 / medium 17 / far 39, colliders on in 25 chunks (49 bodies, 503 shapes), queue 0, animals suspended 7, switches 281 (max 1.12 ms), monument READY (loads 3, unloads 3, proxy drawn)
+DRIVE 323 m at 40 m/s:  79.8 fps | frame 12.53 avg / 14.80 p95 / 15.15 p99 /  46.9 worst (at (-199.0, -56.0)) | 1 hitches >33ms, 0 >50ms
+STREAM after-drive         96.9 fps | frame 10.32 avg / 10.63 p95 /  10.9 worst | render-CPU 0.69 | physics 0.48 ms |  594 draws,  701k tris,  874 objects drawn | RAM 2008 MiB footprint, 297 MiB RSS, 291 MiB static, 1384 MiB video (918 tex, 115 buf) | nodes 6046, objects 12781 | colliders 1721 shapes / 803 bodies, physics active 1, pairs 27 | meshes 1182, multimeshes 1318 (109k inst) | soldiers awake 4, animals active 0 | chunks near 9 / medium 25 / far 30, colliders on in 34 chunks (471 bodies, 1391 shapes), queue 0, animals suspended 11, switches 322 (max 1.12 ms), monument READY (loads 4, unloads 4, detail drawn)
+INFO  monument detail loads 4, unloads 4, synchronous builds 1
+PASS  monument streamed out and in repeatedly
+PASS  unchanged after streaming: crates
+PASS  unchanged after streaming: soldiers
+PASS  unchanged after streaming: trees alive
+PASS  unchanged after streaming: felled trees
+PASS  unchanged after streaming: deposits alive
+PASS  unchanged after streaming: deposit bodies
+PASS  unchanged after streaming: pickups
+PASS  unchanged after streaming: animals
+PASS  unchanged after streaming: group sizes
+PASS  unchanged after streaming: tree colliders
+PASS  detail layer rebuilt with the same pieces (no duplicates)
+PASS  fence see-through bodies rebuilt once (49)
+PASS  exactly one detail layer under the monument
+PASS  streamed-in hangar has collision (ray hits its roof at y 21.0)
+PASS  player stands in the yard after the detail reloaded
+PASS  FarProxy drawn at 265 m
+PASS  detail drawn at 215 m
+failures: 0

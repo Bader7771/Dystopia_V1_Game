@@ -1,13 +1,69 @@
-PASS  the nearest supply crate contains all four pieces
-PASS  all four items have rendered inventory icons
-PASS  the gear is available through the normal loot interaction
-PASS  each piece equips in its own slot
-PASS  wearing the full cloth set gives 7 percent armour
-PASS  the dressed meshes render on the survivor's live skeleton
-PASS  the shirt sleeves render in first person while the scarf stays clear of the lens
-PASS  the equipped survivor can crouch
-PASS  each cloth piece has a crafting recipe
-PASS  a face wrap can be queued with four cloth
-PASS  the recipe consumes cloth and delivers a face wrap
-PASS  removing the face wrap hides its mesh
-failures: 0
+PASS  terrain chunks exist
+PASS  vegetation spawned
+INFO  fps at spawn: 60.0
+PASS  player stands on terrain at spawn
+PASS  mouse yaw rotates the view (0.92 rad)
+PASS  mouse pitch looks up (pitch 0.35 rad)
+PASS  W walks forward (6.9 m in 2 s)
+FAIL  A/S/D strafe and back-pedal move the player
+PASS  sprint is faster than walking (11.4 m in 2 s)
+PASS  space jumps (peak 0.95 m)
+PASS  gravity brings the player back to the ground
+PASS  tree trunk blocks the player (stopped 0.64 m from trunk centre)
+PASS  mouse captured while playing
+PASS  TAB opens the inventory
+PASS  mouse cursor visible in inventory
+PASS  inventory panel visible
+PASS  inventory shows 42 slots
+FAIL  inventory shows the 3 starter tools (1 filled)
+PASS  camera does not turn while inventory is open
+PASS  player does not walk while inventory is open
+PASS  TAB closes the inventory
+PASS  mouse re-captured after closing
+PASS  mouse look works again after closing
+PASS  ESC pauses and frees the mouse
+PASS  ESC resumes and recaptures the mouse
+PASS  left click swings the held tool
+FAIL  key 3 equips the torch
+FAIL  castaway starts without resources
+PASS  found a tree 21 m from the wake-up spot
+PASS  aiming at the tree targets it (Pine Tree)
+PASS  pickaxe does not damage trees (needs the hatchet)
+PASS  tree takes several hatchet hits (6 hits, 120 hp)
+PASS  tree is felled
+PASS  felled tree no longer blocks
+PASS  felled tree drops no wood pickups
+FAIL  hatchet harvest put all wood straight in the inventory: 79 (tree total 72)
+PASS  wood stacks into one slot
+PASS  found a stone deposit 9 m away
+PASS  aiming at the deposit targets it
+PASS  hatchet does not mine stone (needs the pickaxe)
+PASS  deposit collision blocks the player (0.92 m from centre)
+PASS  deposit mined in 8 pickaxe hits
+PASS  broken deposit drops no stone pickups
+PASS  pickaxe harvest put all stone straight in the inventory: 50 (deposit total 50)
+PASS  a crate with clothing exists (beach, 17 m from wake spot)
+PASS  aiming at the crate shows its prompt
+PASS  E opens the crate
+PASS  cursor free while looting
+PASS  loot panel shown next to the inventory
+PASS  TAKE ALL empties the crate
+PASS  looted Worn T-Shirt is in the inventory
+PASS  looted Bandage is in the inventory
+PASS  looted Leather Boots is in the inventory
+PASS  looted Cloth Hood is in the inventory
+PASS  looted Cloth Shirt is in the inventory
+PASS  looted Cloth Pants is in the inventory
+PASS  looted Cloth Boots is in the inventory
+PASS  closing returns to play
+PASS  Worn T-Shirt equipped in the Jacket / shirt slot
+PASS  Denim Jeans equipped in the Pants slot
+PASS  Leather Boots equipped in the Boots slot
+PASS  Field Jacket equipped in the Jacket / shirt slot
+PASS  world body shows jacket, jeans and boots
+PASS  underwear hidden under the jeans
+PASS  taking off the jeans shows the underwear again
+PASS  more wood stacks onto the existing stack
+PASS  full inventory: pickup stays in the world, nothing deleted
+PASS  after freeing space the pickup can be collected
+failures: 5

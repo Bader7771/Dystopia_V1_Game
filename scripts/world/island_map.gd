@@ -17,6 +17,15 @@ const MONUMENT_FADE := 14.0             # metres over which the levelled pad ble
 ## Dirt road from the monument's west gate to the old campfire clearing.
 const ROAD := [Vector2(98.0, 35.5), Vector2(88.0, 39.0), Vector2(76.0, 45.0), Vector2(64.0, 51.0), Vector2(53.0, 56.5)]
 const ROAD_HALF_WIDTH := 1.8
+## Exclusion Zone (ExclusionZone): the abandoned radioactive industrial site on the west plateau above the sea,
+## across the island from the military monument. Levelled the same way; a second dirt road runs to it from the
+## camp clearing, down the west slope and across the lowland.
+const ZONE := Vector2(-136.0, 46.0)
+const ZONE_HALF := Vector2(22.0, 17.0)
+const ZONE_FADE := 14.0
+const ZONE_ROAD := [Vector2(-113.0, 50.0), Vector2(-104.0, 58.0), Vector2(-92.0, 66.0), Vector2(-74.0, 68.5),
+	Vector2(-52.0, 68.0), Vector2(-30.0, 67.0), Vector2(-12.0, 65.5), Vector2(6.0, 64.0), Vector2(23.0, 62.5)]
+const ROADS := [ROAD, ZONE_ROAD]
 
 var heights := PackedFloat32Array()
 var forest := PackedFloat32Array()   # 0..1 per sample
@@ -33,6 +42,7 @@ var _var := FastNoiseLite.new()
 var _warp := FastNoiseLite.new()
 var _spawn_h := 0.0
 var monument_height := 0.0           ## ground level of the levelled monument yard
+var zone_height := 0.0               ## ground level of the levelled exclusion zone
 
 ## Where the survivor wakes up: on the grass just above a beach, and the direction to the sea.
 var wake_spot := Vector2.ZERO
@@ -53,6 +63,7 @@ func generate() -> void:
 	var t0 := Time.get_ticks_msec()
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
 	monument_height = snappedf(_raw_height(MONUMENT.x, MONUMENT.y), 0.05)
+	zone_height = snappedf(_raw_height(ZONE.x, ZONE.y), 0.05)
 	heights.resize(N * N)
 	forest.resize(N * N)
 	variation.resize(N * N)
@@ -160,9 +171,12 @@ func _shaped_height(x: float, z: float) -> float:
 	var t := smoothstep(SPAWN_CLEARING_RADIUS + 10.0, SPAWN_CLEARING_RADIUS - 6.0, d)
 	h = lerpf(h, lerpf(h, _spawn_h, 0.85), t)
 	# level the monument yard (exactly flat inside, blended out over MONUMENT_FADE)
-	var dm := monument_dist(x, z)
+	var dm := military_dist(x, z)
 	if dm < MONUMENT_FADE:
 		h = lerpf(h, monument_height, smoothstep(MONUMENT_FADE, 0.0, dm))
+	var dz := zone_dist(x, z)
+	if dz < ZONE_FADE:
+		h = lerpf(h, zone_height, smoothstep(ZONE_FADE, 0.0, dz))
 	# ease the road's cross-slope a little
 	var rd := _road_dist(x, z)
 	if rd < 4.0:
@@ -170,13 +184,23 @@ func _shaped_height(x: float, z: float) -> float:
 	return h
 
 
-## Distance (m, xz) from the monument's levelled yard rectangle (0 inside).
+## Distance (m, xz) from the nearest monument's levelled yard rectangle (0 inside): the military station or the
+## exclusion zone. Everything that keeps out of "the monument" (scatter, animals, beach spawns) avoids both.
 func monument_dist(x: float, z: float) -> float:
+	return minf(military_dist(x, z), zone_dist(x, z))
+
+
+func military_dist(x: float, z: float) -> float:
 	var q := (Vector2(x, z) - MONUMENT).abs() - MONUMENT_HALF
 	return Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length()
 
 
-## True if (x, z) is on the monument yard or within `margin` metres of it (scatter keeps out).
+func zone_dist(x: float, z: float) -> float:
+	var q := (Vector2(x, z) - ZONE).abs() - ZONE_HALF
+	return Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length()
+
+
+## True if (x, z) is on a monument yard or within `margin` metres of it (scatter keeps out).
 func near_monument(x: float, z: float, margin := 2.0) -> bool:
 	return monument_dist(x, z) < margin
 
@@ -184,12 +208,13 @@ func near_monument(x: float, z: float, margin := 2.0) -> bool:
 func _road_dist(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var best := 1e9
-	for i in ROAD.size() - 1:
-		var a: Vector2 = ROAD[i]
-		var b: Vector2 = ROAD[i + 1]
-		var ab := b - a
-		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		best = minf(best, p.distance_to(a + ab * t))
+	for road_pts: Array in ROADS:
+		for i in road_pts.size() - 1:
+			var a: Vector2 = road_pts[i]
+			var b: Vector2 = road_pts[i + 1]
+			var ab := b - a
+			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+			best = minf(best, p.distance_to(a + ab * t))
 	return best
 
 
@@ -205,7 +230,7 @@ func _road_level(x: float, z: float, h: float) -> float:
 func _road_mask(x: float, z: float) -> float:
 	var r := 1.0 - smoothstep(ROAD_HALF_WIDTH - 0.6, ROAD_HALF_WIDTH + 0.9, _road_dist(x, z))
 	r *= 0.85 + 0.15 * _detail.get_noise_2d(x * 3.0, z * 3.0)
-	var dm := monument_dist(x, z)
+	var dm := military_dist(x, z)
 	if dm < 3.0:
 		var patch := smoothstep(-0.25, 0.35, _var.get_noise_2d(x * 1.7 + 90.0, z * 1.7))
 		var yard := (1.0 - smoothstep(0.0, 3.0, dm)) * lerpf(0.35, 0.95, patch)
@@ -213,6 +238,15 @@ func _road_mask(x: float, z: float) -> float:
 		var lp := Vector2(x, z) - MONUMENT
 		if absf(lp.y - 1.5) < 3.0 and lp.x < 6.0:
 			yard = maxf(yard, 0.9 * (1.0 - smoothstep(2.0, 3.0, absf(lp.y - 1.5))))
+		r = maxf(r, yard)
+	var dz := zone_dist(x, z)
+	if dz < 3.0:
+		# the industrial site: mostly cracked concrete / gravel, a few weedy patches
+		var patch := smoothstep(-0.35, 0.3, _var.get_noise_2d(x * 1.4 - 70.0, z * 1.4))
+		var yard := (1.0 - smoothstep(0.0, 3.0, dz)) * lerpf(0.45, 1.0, patch)
+		var lp := Vector2(x, z) - ZONE
+		if absf(lp.y - 4.0) < 3.0 and lp.x > -6.0:          # drive in from the east gate
+			yard = maxf(yard, 0.9 * (1.0 - smoothstep(2.0, 3.0, absf(lp.y - 4.0))))
 		r = maxf(r, yard)
 	return clampf(r, 0.0, 1.0)
 

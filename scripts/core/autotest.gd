@@ -98,6 +98,57 @@ func _run() -> void:
 		await _double_barrel_test(p)
 		_finish()
 		return
+	if mode == "stream-shots":
+		await _stream_shots(p)
+		_finish()
+		return
+	if mode == "stream-persist":
+		await _stream_persist(p)
+		_finish()
+		return
+	if mode == "stream-bench":
+		await _stream_bench(p)
+		_finish()
+		return
+	if mode == "bush-view":
+		var bs := get_tree().get_nodes_in_group("cloth_bushes")
+		var b: ClothBush = bs[0]
+		for x in bs:
+			if (x as Node3D).global_position.distance_to(p.global_position) < b.global_position.distance_to(p.global_position):
+				b = x
+		await _stand_near(p, b.global_position, 2.2)
+		_aim_at(p, b.global_position + Vector3(0, 0.25, 0))
+		await _wait(1.0)
+		await _shot("gather/bush_view")
+		b._set_ready(false)
+		await _wait(0.3)
+		await _shot("gather/bush_view_picked")
+		_finish()
+		return
+	if mode == "gather":
+		await _gather_test(p)
+		_finish()
+		return
+	if mode == "collider-at":
+		await _collider_at(p)
+		_finish()
+		return
+	if mode == "stuck-diag":
+		await _stuck_diag(p)
+		_finish()
+		return
+	if mode == "island-walk":
+		await _island_walk(p)
+		_finish()
+		return
+	if mode == "island-bench":
+		await _island_bench(p)
+		_finish()
+		return
+	if mode == "look-bench":
+		await _look_bench(p)
+		_finish()
+		return
 	if mode == "monument-perf":
 		await _monument_benchmark(p)
 		_finish()
@@ -122,12 +173,28 @@ func _run() -> void:
 		await _combat_test(p)
 		_finish()
 		return
+	if mode == "death-respawn":
+		await _death_respawn_test(p)
+		_finish()
+		return
+	if mode == "mil-crate":
+		await _mil_crate_test(p)
+		_finish()
+		return
+	if mode == "bag-persist":
+		await _bag_persist_test(p)
+		_finish()
+		return
 	if mode == "vm":
 		await _viewmodel_shots(p)
 		_finish()
 		return
 	if mode == "inventory":
 		await _inventory_test(p)
+		_finish()
+		return
+	if mode == "ual":
+		await _ual_shots(p)
 		_finish()
 		return
 	if mode == "character":
@@ -144,6 +211,7 @@ func _run() -> void:
 		for st in [Soldier.State.GUARD, Soldier.State.COMBAT]:
 			g.state = st
 			g.aim_pitch = 0.0
+			g.velocity = Vector3.ZERO   # frozen: stand still (otherwise he keeps his last walking speed)
 			await _wait(2.0)
 			var sk: Skeleton3D = g._skel
 			var inv := sk.global_transform.affine_inverse()
@@ -169,6 +237,22 @@ func _run() -> void:
 		return
 	if mode == "monument":
 		await _monument_test(p)
+		_finish()
+		return
+	if mode == "exclusion":
+		await _exclusion_test(p)
+		_finish()
+		return
+	if mode == "hazmat":
+		await _hazmat_test(p)
+		_finish()
+		return
+	if mode == "street-clothing":
+		await _street_clothing_test(p)
+		_finish()
+		return
+	if mode == "exclusion-bench":
+		await _exclusion_bench(p)
 		_finish()
 		return
 	if Game.state == Game.State.INTRO:
@@ -601,6 +685,9 @@ func _survival_test(p: PlayerController) -> void:
 	var ui := scene.get_node("UI/Inventory")
 	var inv := inter.inventory
 	_check(inv.count(&"wood") == 0 and inv.count(&"stone") == 0, "castaway starts without resources")
+	# the castaway starts with only a rock (slot 1); this test uses crafted tools: hatchet in slot 2, pickaxe in slot 3
+	inv.add_item(&"stone_hatchet", 1)
+	inv.add_item(&"stone_pickaxe", 1)
 
 	# ---------------- tree: pick a healthy tree near the wake-up beach
 	var tree: TreeResourceNode = null
@@ -618,14 +705,14 @@ func _survival_test(p: PlayerController) -> void:
 	_check(inter.target_resource == tree, "aiming at the tree targets it (%s)" % tree.display_name)
 	await _shot("20_tree_targeted")
 	# wrong tool: pickaxe does nothing to trees
-	await _tap(KEY_2)
+	await _tap(KEY_3)
 	await _wait(0.7)
 	var h0 := tree.health
 	_click(true); await _wait(0.5); _click(false)
 	await _wait(0.6)
 	_check(is_equal_approx(tree.health, h0), "pickaxe does not damage trees (needs the hatchet)")
 	# out of reach: no damage from 3.5 m
-	await _tap(KEY_1)
+	await _tap(KEY_2)
 	await _wait(0.7)
 	# chop with the hatchet: hold the mouse button
 	var hits := 0
@@ -649,36 +736,11 @@ func _survival_test(p: PlayerController) -> void:
 	await _wait(2.4)
 	await _shot("22_tree_falling")
 	_check((tree.rec.shape as CollisionShape3D).disabled, "felled tree no longer blocks")
-	var woods := []
-	var wt := 0.0
-	while woods.size() < 3 and wt < 10.0:
-		await _wait(0.25)
-		wt += 0.25
-		woods = _pickups_of(&"wood", tree.rec.pos, 25.0)
-	_check(woods.size() >= 2, "felled tree drops wood pickups (%d)" % woods.size())
-	await _wait(1.0)
-	if woods.size() > 0:
-		await _stand_near(p, woods[0].global_position, 1.6)
-		_aim_at(p, woods[0].global_position)
-		await _frames(4)
-		await _shot("23_wood_pickup_prompt")
-	# pickup distance: from 4 m E does nothing
-	if woods.size() > 0:
-		var w0: ResourcePickup = woods[0]
-		await _stand_near(p, w0.global_position, 4.2)
-		_aim_at(p, w0.global_position)
-		await _frames(4)
-		await _tap(KEY_E)
-		await _wait(0.2)
-		_check(inv.count(&"wood") == 0 and is_instance_valid(w0) and not w0.is_queued_for_deletion(), "pickups can't be collected from 4 m away")
-	var expected := 0
-	for w in woods:
-		expected += (w as ResourcePickup).amount
-	for w in woods:
-		await _collect(p, w)
-	await _wait(0.4)
+	await _wait(2.5)
+	_check(_pickups_of(&"wood", tree.rec.pos, 25.0).is_empty(), "felled tree drops no wood pickups")
+	_check(inv.count(&"wood") == tree.total_for(&"stone_hatchet") and inv.count(&"wood") >= 70 and inv.count(&"wood") <= 80,
+		"hatchet harvest put all wood straight in the inventory: %d (tree total %d)" % [inv.count(&"wood"), tree.total_for(&"stone_hatchet")])
 	await _shot("24_wood_collected")
-	_check(inv.count(&"wood") == expected and expected == tree.yield_amount, "collected all wood: %d in inventory (tree yield %d)" % [inv.count(&"wood"), tree.yield_amount])
 	var wood_slots := 0
 	for i in inv.size():
 		if inv.get_slot(i) != null and inv.get_slot(i).id == &"wood":
@@ -716,7 +778,7 @@ func _survival_test(p: PlayerController) -> void:
 	_check(flat_d > 0.5, "deposit collision blocks the player (%.2f m from centre)" % flat_d)
 	await _stand_near(p, dep.world_position(), 2.0)
 	_aim_at(p, rock_c)
-	await _tap(KEY_2)
+	await _tap(KEY_3)
 	await _wait(0.7)
 	hits = 0
 	last = dep.health
@@ -737,16 +799,9 @@ func _survival_test(p: PlayerController) -> void:
 	await _wait(0.5)
 	await _shot("32_deposit_broken")
 	await _wait(2.0)
-	var stones := _pickups_of(&"stone", dep.world_position(), 8.0)
-	await _shot("32b_stone_pickups")
-	_check(stones.size() >= 2, "broken deposit drops stone pickups (%d)" % stones.size())
-	var st_exp := 0
-	for s in stones:
-		st_exp += (s as ResourcePickup).amount
-	for s in stones:
-		await _collect(p, s)
-	await _wait(0.3)
-	_check(inv.count(&"stone") == st_exp and st_exp == dep.yield_amount, "collected all stone: %d (deposit yield %d)" % [inv.count(&"stone"), dep.yield_amount])
+	_check(_pickups_of(&"stone", dep.world_position(), 8.0).is_empty(), "broken deposit drops no stone pickups")
+	_check(inv.count(&"stone") == dep.total_for(&"stone_pickaxe") and inv.count(&"stone") >= 45 and inv.count(&"stone") <= 50,
+		"pickaxe harvest put all stone straight in the inventory: %d (deposit total %d)" % [inv.count(&"stone"), dep.total_for(&"stone_pickaxe")])
 	await _shot("33_stone_collected")
 	await _tap(KEY_TAB)
 	await _wait(0.5)
@@ -939,8 +994,9 @@ func _viewmodel_shots(p: PlayerController) -> void:
 	if only != "":          # the hotbar holds 6: the item under test goes in first
 		give.erase(StringName(only)); give.push_front(StringName(only))
 	for id in give:
-		inv.add_item(id, 1, {"ammo": 30} if id in [&"ak47", &"m4"] else {})
+		inv.add_item(id, 1, {"ammo": 30} if id in [&"ak47", &"m4"] else ({"ammo": 6} if id == &"revolver" else {}))
 	inv.add_item(&"arrow", 20)
+	inv.add_item(&"pistol_ammo", 30)
 	inv.add_item(&"rifle_ammo", 60)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir + "vm"))
 	await _wait(1.0)
@@ -968,7 +1024,7 @@ func _viewmodel_shots(p: PlayerController) -> void:
 					await _shot("vm/%s_%s_%02d" % [id, clip, int(f * 100)])
 				while vm.clip_name != "":
 					await _frames(1)
-		if id in [&"ak47", &"m4"]:
+		if id in [&"ak47", &"m4", &"revolver"]:
 			vm.aim_want = true
 			await _wait(0.5)
 			await _shot("vm/%s_ads" % id)
@@ -1611,10 +1667,11 @@ func _combat_test(p: PlayerController) -> void:
 	await _wait(0.3)
 	_click(false)
 	_check(wc.loaded() == l2, "no shooting while dead")
-	await _wait(4.5)
+	await _wait(PlayerController.DEATH_SEQUENCE)
+	_check(Game.state == Game.State.RESPAWN, "the respawn map opens after the fall")
+	(get_tree().current_scene.get_node("UI").map_ui as MapUI).confirm_respawn()
+	await _wait(0.3)
 	_check(Game.state == Game.State.PLAYING and p.stats.health > 0.0, "respawned on the beach (%.0f hp)" % p.stats.health)
-	var spawn := world.spawn_transform().origin
-	_check(p.global_position.distance_to(spawn) < 3.0, "respawn position is the wake-up spot")
 
 
 ## Animation showcase: AI frozen, each pose driven directly, framed from the side.
@@ -2034,7 +2091,7 @@ func _character_shots(p: PlayerController) -> void:
 	var spot := world.camp_transform().origin + Vector3(4, 0, 4)
 	spot.y = world.map.height_at(spot.x, spot.z)
 	var looks := [["bare", []], ["geared", [&"leather_helmet", &"jacket", &"pants", &"boots", &"leather_gloves"]],
-		["soldier", Soldier.OUTFIT]]
+		["soldier", [&"military_helmet", &"kevlar_vest", &"military_jacket", &"camo_pants", &"combat_gloves", &"combat_boots"]]]
 	var cam := Camera3D.new()
 	get_tree().current_scene.add_child(cam)
 	cam.fov = 40.0
@@ -2066,6 +2123,85 @@ func _character_shots(p: PlayerController) -> void:
 		root.queue_free()
 		await _frames(2)
 	cam.queue_free()
+
+
+## Universal Animation Library retarget check: the library's own mannequin (AnimationPlayer) beside the survivor and
+## the hazmat soldier driven by UalLibrary, same clip and time.  --autotest=ual [--clips=Idle,Walk]
+func _ual_shots(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	var world := get_tree().current_scene.get_node("World") as World
+	p.global_position = world.camp_transform().origin + Vector3(0, 0, 30)
+	p.get_node("Body").visible = false
+	var spot := world.camp_transform().origin + Vector3(4, 0, 4)
+	spot.y = world.map.height_at(spot.x, spot.z)
+	var clips := ["Idle", "Walk", "Jog_Fwd", "Crouch_Idle", "Death01"]
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--clips="):
+			clips = a.get_slice("=", 1).split(",")
+	var lib := (load(UalLibrary.PATH) as PackedScene).instantiate() as Node3D
+	var surv := (load(PlayerBody.MODEL) as PackedScene).instantiate() as Node3D
+	var sold := (load(Soldier.MODEL) as PackedScene).instantiate() as Node3D
+	var x := 0.0
+	for n in [lib, surv, sold]:
+		get_tree().current_scene.add_child(n)
+		n.global_position = spot + Vector3(x, 0, 0)
+		x -= 1.1
+	Outfit.prepare(surv, 0, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	Outfit.apply(surv, [])
+	var rts := []
+	for n in [surv, sold]:
+		var rt := UalLibrary.Retarget.new()
+		rt.setup(PlayerBody.find_skeleton(n))
+		rts.append(rt)
+	var ap := lib.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+	var cam := Camera3D.new()
+	get_tree().current_scene.add_child(cam)
+	cam.fov = 45.0
+	cam.make_current()
+	for clip in clips:
+		var t := UalLibrary.clip_length(StringName(clip)) * (0.95 if clip == "Death01" else 0.3)
+		ap.play(clip)
+		ap.seek(t, true)
+		ap.pause()
+		for rt in rts:
+			rt.apply(UalLibrary.sample(StringName(clip), t))
+			var sk: Skeleton3D = rt.skel
+			print("[UAL] %s head=%s pelvis=%s" % [clip, sk.get_bone_global_pose(sk.find_bone("head")).origin.snapped(Vector3.ONE * 0.01),
+				sk.get_bone_global_pose(sk.find_bone("pelvis")).origin.snapped(Vector3.ONE * 0.01)])
+		for view in [["front", Vector3(0, 0, 1)], ["quarter", Vector3(0.75, 0, 0.66)]]:
+			var mid := spot + Vector3(-1.1, 0.9, 0)
+			cam.global_position = mid + (view[1] as Vector3) * 5.2 + Vector3.UP * 0.3
+			cam.look_at(mid)
+			await _wait(0.3)
+			await _shot("ual_%s_%s" % [clip, view[0]])
+	cam.queue_free()
+	for n in [lib, surv, sold]:
+		n.queue_free()
+	# the live player body (locomotion from the library, arms from the hold rig when something is held)
+	if "--player" in OS.get_cmdline_user_args():
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+		p.global_transform = world.camp_transform()
+		p.get_node("Body").visible = true
+		await _wait(0.5)
+		await _third_person_shot(p, "ualp_idle_empty")
+		var inter := p.get_node("Interaction") as PlayerInteraction
+		inter.select_slot(0)
+		await _wait(0.6)
+		await _third_person_shot(p, "ualp_idle_hatchet")
+		inter.select_slot(5)
+		await _wait(0.4)
+		for mv in [["walk", ["move_forward"]], ["run", ["move_forward", "sprint"]], ["strafe", ["move_right"]]]:
+			for act in mv[1]:
+				Input.action_press(act)
+			await _wait(1.0)
+			await _third_person_shot(p, "ualp_%s" % mv[0], 0.03)
+			for act in mv[1]:
+				Input.action_release(act)
+			await _wait(0.6)
+		Input.action_press("crouch")
+		await _third_person_shot(p, "ualp_crouch", 0.8)
+		Input.action_release("crouch")
 
 
 func _wait_for_pose(predicate: Callable) -> void:
@@ -2594,3 +2730,2232 @@ func _basic_outfit_test(p: PlayerController) -> void:
 	var wraps := inter.inventory.equip_index(ItemData.Slot.HEAD)
 	inter.inventory.toggle_equip(wraps)
 	_check(not body.shadow_skel.get_node(NodePath(Outfit.BASIC_WRAP)).visible, "removing the face wrap hides its mesh")
+
+
+# ================================================================= look / performance benchmark
+
+## Same four camera spots for every run, so screenshots compare 1:1 and numbers are repeatable:
+##   godot --path . -- --skip-intro --seed=11 --autotest=look-bench --look=original --quality=original [--breakdown]
+## quiet (beach / open grass), forest, monument (frozen soldiers), combat (soldiers awake and shooting at the player).
+## --breakdown also measures the cost of single features at each spot (with them switched off one at a time).
+func _look_bench(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the look benchmark requires a rendered window")
+		return
+	var scene := get_tree().current_scene
+	var world := scene.get_node("World") as World
+	var map := world.map
+	var tag := "%s_%s" % [Graphics.look, Graphics.quality]
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tag="):
+			tag = a.get_slice("=", 1)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	p.stats.health = 100000.0
+	results.append("INFO  look %s, quality %s, window %s px, 3D render %s px (%s x%.2f)" % [Graphics.look, Graphics.quality,
+		str(DisplayServer.window_get_size()), str(Vector2i(Vector2(get_viewport().size) * get_viewport().scaling_3d_scale)),
+		["bilinear", "FSR1", "FSR2", "MetalFX spatial", "MetalFX temporal"][get_viewport().scaling_3d_mode], get_viewport().scaling_3d_scale])
+	var soldiers: Array = world.monument.soldiers.filter(func(s): return s != null)
+	var set_soldiers := func(active: bool) -> void:
+		for s: Soldier in soldiers:
+			s.debug_freeze = not active
+	# forest spot: densest forest within reach of the camp, away from the monument
+	var forest := Vector2.ZERO
+	var best := -1.0
+	for gz in range(-200, 200, 6):
+		for gx in range(-200, 200, 6):
+			if map.height_at(gx, gz) < 6.0 or map.near_monument(gx, gz, 30.0) or map.normal_at(gx, gz).y < 0.9:
+				continue
+			var f := map.forest_at(gx, gz) - Vector2(gx, gz).distance_to(IslandMap.SPAWN) * 0.0004
+			if f > best:
+				best = f
+				forest = Vector2(gx, gz)
+	var inland := -map.wake_sea_dir
+	var quiet_dir := inland.rotated(deg_to_rad(65.0))
+	var spots := [
+		["quiet", map.wake_spot, atan2(-quiet_dir.x, -quiet_dir.y), -0.04],
+		["forest", forest, 0.7, -0.02],
+		["monument", IslandMap.MONUMENT + Vector2(-35.0, 2.0), -PI / 2.0, -0.06],
+		["combat", IslandMap.MONUMENT + Vector2(-22.0, 2.0), -PI / 2.0, 0.0],
+	]
+	for spot in spots:
+		var name: String = spot[0]
+		var at: Vector2 = spot[1]
+		set_soldiers.call(name == "combat")
+		world.wildlife.process_mode = Node.PROCESS_MODE_INHERIT if name == "combat" else Node.PROCESS_MODE_DISABLED
+		p.global_position = Vector3(at.x, map.height_at(at.x, at.y) + 0.1, at.y)
+		p.velocity = Vector3.ZERO
+		p.rotation.y = spot[2]
+		p.head.look(0.0, spot[3] - p.head.pitch)
+		await _wait(1.6)
+		if name == "combat":
+			var inter := p.get_node("Interaction") as PlayerInteraction
+			inter.inventory.slots[3] = {"id": &"ak47", "qty": 1, "ammo": 30}
+			inter.select_slot(3)
+			await _wait(0.6)
+			var target: Soldier = soldiers[0]
+			for s: Soldier in soldiers:
+				if not s.is_dead() and s.global_position.distance_to(p.global_position) < target.global_position.distance_to(p.global_position):
+					target = s
+			_aim_at(p, target.global_position + Vector3.UP * 1.35)
+			await _shot("look_%s_%s" % [tag, name])
+			Input.action_press("use")
+			await _wait(0.3)
+		else:
+			await _shot("look_%s_%s" % [tag, name])
+		Soldier.benchmark_enabled = true
+		await _bench_sample(vp, name, soldiers, world)
+		if "--breakdown" in OS.get_cmdline_user_args():
+			await _bench_breakdown(vp, name, soldiers, world)
+		Soldier.benchmark_enabled = false
+		if name == "combat":
+			Input.action_release("use")
+	set_soldiers.call(false)
+	await _look_switch_check(world)
+
+
+## F7 / F8 really switch at runtime, and going back to original/original restores the old settings exactly.
+func _look_switch_check(world: World) -> void:
+	var sky := get_tree().current_scene.get_node("Environment") as SkyEnvironment
+	var env := sky.world_env.environment
+	var start_look := Graphics.look
+	var start_quality := Graphics.quality
+	var snap := func() -> Array:
+		var grass := world.vegetation.get_children().filter(func(c): return String(c.name).begins_with("Grass_"))[0] as MultiMeshInstance3D
+		return [sky.sun.light_color, sky.sun.light_energy, sky.sun.directional_shadow_mode, sky.sun.directional_shadow_max_distance,
+			sky.sun.directional_shadow_split_1, env.ambient_light_sky_contribution, env.fog_light_color, env.fog_depth_begin,
+			env.adjustment_contrast, env.adjustment_saturation, env.adjustment_color_correction, env.ssao_enabled,
+			env.volumetric_fog_enabled, env.glow_enabled, get_viewport().scaling_3d_mode, get_viewport().scaling_3d_scale,
+			get_viewport().screen_space_aa, grass.visibility_range_end]
+	var expected := [Color(1.0, 0.93, 0.82), 1.55, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, 110.0, 0.06, 1.0,
+		Color(0.68, 0.74, 0.8), 70.0, 1.06, 1.05, null, true, true, true, Viewport.SCALING_3D_MODE_FSR2, 0.8,
+		Viewport.SCREEN_SPACE_AA_DISABLED, 56.0]
+	Game.set_state(Game.State.PLAYING)
+	if Graphics.look != "original":
+		await _tap(KEY_F7)
+	_check(Graphics.look == "original", "F7 switches the look")
+	Graphics.set_quality("original")
+	var orig: Array = snap.call()
+	var same := true
+	for i in expected.size():
+		if not (orig[i] == expected[i] or (orig[i] is float and is_equal_approx(orig[i], expected[i]))):
+			same = false
+			results.append("INFO  original setting %d is %s, expected %s" % [i, str(orig[i]), str(expected[i])])
+	_check(same, "look=original + quality=original restores every original setting")
+	await _tap(KEY_F7)
+	_check(Graphics.look == "legacy" and env.adjustment_color_correction != null, "F7 switches back to the legacy look (LUT on)")
+	Graphics.set_quality("low")
+	await _tap(KEY_F8)
+	_check(Graphics.quality == "balanced" and sky.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "F8 cycles low -> balanced")
+	await _tap(KEY_F8)
+	_check(Graphics.quality == "high" and env.ssao_enabled, "F8 cycles balanced -> high")
+	Graphics.set_look("original")
+	Graphics.set_quality("original")
+	_check(snap.call() == orig, "switching back again gives the identical original settings")
+	Graphics.set_look(start_look)
+	Graphics.set_quality(start_quality)
+
+
+func _bench_sample(vp: RID, label: String, soldiers: Array, world: World, sec := 3.0) -> float:
+	Soldier.benchmark_usec = 0
+	var frame_ms: Array[float] = []
+	var render_cpu := 0.0
+	var gpu := 0.0
+	var proc := 0.0
+	var phys := 0.0
+	var draws := 0.0
+	var prims := 0.0
+	var began := Time.get_ticks_usec()
+	var previous := began
+	while previous - began < int(sec * 1000000.0):
+		await RenderingServer.frame_post_draw
+		var now := Time.get_ticks_usec()
+		frame_ms.append((now - previous) / 1000.0)
+		previous = now
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		render_cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+		proc += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+		phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+		draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		prims += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	var n := float(frame_ms.size())
+	var avg := (previous - began) / (n * 1000.0)
+	frame_ms.sort()
+	var awake := 0
+	for s: Soldier in soldiers:
+		if not s.is_dead() and not s.debug_freeze and not s._sleeping:
+			awake += 1
+	var animals := 0
+	for c in world.wildlife.get_children():
+		if c is Animal and not (c as Animal).is_dead():
+			animals += 1
+	var rss := []
+	OS.execute("ps", ["-o", "rss=", "-p", str(OS.get_process_id())], rss)
+	var line := "PERF  %-28s %5.1f fps | frame %5.2f ms avg / %5.2f p95 / %5.1f worst, %d hitches >33ms | GPU %s | render-CPU %4.2f ms | physics %4.2f ms | soldier AI %4.2f ms | %4.0f draws | %4.0fk tris | NPC %d soldiers awake, %d animals%s | RAM %d MiB RSS, %d MiB static, %d MiB video" % [
+		label, n * 1000.0 / ((previous - began) / 1000.0), avg, frame_ms[int((n - 1) * 0.95)], frame_ms[-1], frame_ms.filter(func(x): return x > 33.3).size(),
+		("%.2f ms" % (gpu / n)) if gpu > 0.0 else "n/a", render_cpu / n, phys / n,
+		Soldier.benchmark_usec / (1000.0 * n), draws / n, prims / n / 1000.0, awake, animals,
+		"" if world.wildlife.process_mode != Node.PROCESS_MODE_DISABLED else " (frozen)",
+		int(String(rss[0]).strip_edges()) / 1024 if rss.size() > 0 else -1,
+		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0]
+	print("[AutoTest] ", line)
+	results.append(line)
+	return avg
+
+
+## Cost of single features at this spot: each is switched off alone, measured, and switched back on.
+func _bench_breakdown(vp: RID, label: String, soldiers: Array, world: World) -> void:
+	var sky := get_tree().current_scene.get_node("Environment") as SkyEnvironment
+	var env := sky.world_env.environment
+	var v := get_viewport()
+	var groups := func(prefix: String) -> Array:
+		return world.vegetation.get_children().filter(func(c): return String(c.name).begins_with(prefix))
+	var toggles := [
+		["sun shadows", func(on): sky.sun.shadow_enabled = on],
+		["ssao", func(on): env.ssao_enabled = on and Graphics.quality in ["original", "high"]],
+		["volumetric fog", func(on): env.volumetric_fog_enabled = on and Graphics.quality == "original"],
+		["glow", func(on): env.glow_enabled = on and Graphics.quality != "low"],
+		["upscaler->bilinear", func(on): v.scaling_3d_mode = (Graphics.PRESETS.get(Graphics.quality, {}).get("scaler", Viewport.SCALING_3D_MODE_FSR2) if on else Viewport.SCALING_3D_MODE_BILINEAR)],
+		["grass", func(on): for c in groups.call("Grass_"): c.visible = on],
+		["ferns+saplings", func(on): for c in groups.call("Ferns_") + groups.call("Saplings_"): c.visible = on],
+		["trees", func(on): for c in groups.call("Trees") : c.visible = on],
+		["monument", func(on): world.monument.visible = on],
+		["soldier models", func(on): for s in soldiers: s.visible = on],
+	]
+	for t in toggles:
+		t[1].call(false)
+		await _wait(0.3)
+		await _bench_sample(vp, "%s - %s" % [label, t[0]], soldiers, world, 2.0)
+		t[1].call(true)
+	await _wait(0.3)
+
+
+# ================================================================= world streaming benchmark
+
+## Targeted streaming / memory benchmark (`--autotest=stream-bench`): four fixed spots (quiet beach, dense forest,
+## monument approach, monument yard), then a fast drive through several chunks, entering and leaving the monument.
+## Every line lists frame time, rendering, memory, nodes and physics so before / after runs compare directly.
+func _stream_bench(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the streaming benchmark requires a rendered window")
+		return
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	p.stats.health = 100000.0
+	results.append("INFO  look %s, quality %s, streaming %s" % [Graphics.look, Graphics.quality,
+		"on" if world.get("streamer") != null and world.get("streamer").enabled else "off"])
+	var soldiers: Array = world.monument.soldiers.filter(func(s): return s != null)
+	for s: Soldier in soldiers:
+		s.debug_freeze = true      # keep the measurement free of a gunfight
+	var forest := Vector2.ZERO
+	var best := -1.0
+	for gz in range(-200, 200, 6):
+		for gx in range(-200, 200, 6):
+			if map.height_at(gx, gz) < 6.0 or map.near_monument(gx, gz, 30.0) or map.normal_at(gx, gz).y < 0.9:
+				continue
+			var f := map.forest_at(gx, gz) - Vector2(gx, gz).distance_to(IslandMap.SPAWN) * 0.0004
+			if f > best:
+				best = f
+				forest = Vector2(gx, gz)
+	var quiet_dir := (-map.wake_sea_dir).rotated(deg_to_rad(65.0))
+	var spots := [
+		["quiet", map.wake_spot, atan2(-quiet_dir.x, -quiet_dir.y), -0.04],
+		["forest", forest, 0.7, -0.02],
+		["monument-approach", IslandMap.MONUMENT + Vector2(-35.0, 2.0), -PI / 2.0, -0.06],
+		["monument-yard", IslandMap.MONUMENT + Vector2(2.0, 0.5), -PI / 2.0, -0.04],
+	]
+	# a ground-level spot ~300 m from the monument with a clear line of sight to it (FarProxy territory)
+	var mc := Vector3(IslandMap.MONUMENT.x, map.monument_height + 9.0, IslandMap.MONUMENT.y)
+	for k in 216:
+		var a := deg_to_rad((k % 72) * 5.0)
+		var rad: float = [300.0, 280.0, 320.0][k / 72]
+		var q := Vector2(mc.x + cos(a) * rad, mc.z + sin(a) * rad)
+		var h := map.height_at(q.x, q.y)
+		if h < 3.0:
+			continue
+		var eye := Vector3(q.x, h + 1.7, q.y)
+		var clear := true
+		for i in range(1, 60):
+			var r := eye.lerp(mc, i / 60.0)
+			if map.height_at(r.x, r.z) > r.y - 0.5:
+				clear = false
+				break
+		if clear:
+			var d := Vector2(mc.x - q.x, mc.z - q.y).normalized()
+			spots.append(["monument-%dm" % int(rad), q, atan2(-d.x, -d.y), 0.0])
+			break
+	if "--texdump" in OS.get_cmdline_user_args():
+		_texture_dump()
+	for spot in spots:
+		var at: Vector2 = spot[1]
+		# re-placed every frame: stray mouse input over the window must not turn the view mid-measurement
+		_hold = func() -> void: _bench_place(p, map, at, spot[2], spot[3])
+		_hold.call()
+		for i in 150:
+			await get_tree().process_frame
+			_hold.call()
+		await _shot("stream_%s" % spot[0])
+		await _stream_sample(vp, spot[0], world, 3.0)
+		_hold = Callable()
+	# fast drive (25 m/s, about a car) through many chunks: quiet -> forest -> monument yard -> far west -> back
+	var path: Array[Vector2] = [map.wake_spot, forest, IslandMap.MONUMENT + Vector2(-60, 2), IslandMap.MONUMENT,
+		IslandMap.MONUMENT + Vector2(-60, 2), Vector2(-150, -40), Vector2(-60, 140), map.wake_spot]
+	await _stream_drive(p, map, vp, world, path, 25.0)
+	await _stream_drive(p, map, vp, world, path, 25.0)      # second lap: first-time costs (shaders, uploads) gone
+	for s: Soldier in soldiers:
+		if is_instance_valid(s):
+			s.debug_freeze = false
+
+
+var _hold := Callable()
+
+
+func _bench_place(p: PlayerController, map: IslandMap, at: Vector2, yaw: float, pitch: float) -> void:
+	p.global_position = Vector3(at.x, map.height_at(at.x, at.y) + 0.1, at.y)
+	p.velocity = Vector3.ZERO
+	p.rotation.y = yaw
+	p.head.look(0.0, pitch - p.head.pitch)
+
+
+func _stream_drive(p: PlayerController, map: IslandMap, vp: RID, world: World, path: Array[Vector2], speed: float) -> void:
+	var frame_ms: Array[float] = []
+	var t0 := Time.get_ticks_usec()
+	var prev := t0
+	var worst_at := Vector2.ZERO
+	var worst := 0.0
+	for i in path.size() - 1:
+		var a: Vector2 = path[i]
+		var b: Vector2 = path[i + 1]
+		var d := a.distance_to(b)
+		var dir := (b - a).normalized()
+		var yaw := atan2(-dir.x, -dir.y)
+		var travelled := 0.0
+		while travelled < d:
+			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			var dt := (now - prev) / 1000.0
+			prev = now
+			frame_ms.append(dt)
+			if dt > 50.0:
+				var st = world.get("streamer")
+				var what: String = ", ".join(st.frame_log) if st != null and st.enabled else "-"
+				print("[AutoTest] HITCH %.0f ms at %s, streamer: %s, process %.1f ms, physics %.1f ms" % [dt, str((a + dir * travelled).round()),
+					what, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0])
+			if dt > worst:
+				worst = dt
+				worst_at = a + dir * travelled
+			travelled += speed * minf(dt / 1000.0, 0.05)
+			var q := a + dir * minf(travelled, d)
+			_bench_place(p, map, q, yaw, -0.03)
+	var n := float(frame_ms.size())
+	var total := (prev - t0) / 1000.0
+	frame_ms.sort()
+	var line := "DRIVE %d m at %.0f m/s: %5.1f fps | frame %5.2f avg / %5.2f p95 / %5.2f p99 / %5.1f worst (at %s) | %d hitches >33ms, %d >50ms" % [
+		int(total / 1000.0 * speed), speed, n * 1000.0 / total, total / n, frame_ms[int((n - 1) * 0.95)], frame_ms[int((n - 1) * 0.99)],
+		frame_ms[-1], str(worst_at.round()), frame_ms.filter(func(x): return x > 33.3).size(), frame_ms.filter(func(x): return x > 50.0).size()]
+	print("[AutoTest] ", line)
+	results.append(line)
+	await _wait(1.5)
+	await _stream_sample(vp, "after-drive", world, 2.0)
+
+
+## Counts what the world tree holds right now (nodes, colliders that the physics server sees, visible meshes).
+func _world_census(world: World) -> Dictionary:
+	var c := {"shapes": 0, "bodies": 0, "meshes": 0, "mmi": 0, "mm_instances": 0}
+	var stack: Array = [world]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is CollisionShape3D:
+			var owner := n.get_parent() as CollisionObject3D
+			# a body whose processing is disabled (DISABLE_MODE_REMOVE) is out of the physics space
+			if not (n as CollisionShape3D).disabled and owner and (owner.can_process() or owner.disable_mode == CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE):
+				c.shapes += 1
+		elif n is CollisionObject3D:
+			if (n as Node).can_process() or (n as CollisionObject3D).disable_mode == CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE:
+				c.bodies += 1
+		elif n is MultiMeshInstance3D:
+			if (n as MultiMeshInstance3D).is_visible_in_tree():
+				c.mmi += 1
+				var mm := (n as MultiMeshInstance3D).multimesh
+				c.mm_instances += mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		elif n is MeshInstance3D:
+			if (n as MeshInstance3D).is_visible_in_tree():
+				c.meshes += 1
+		stack.append_array(n.get_children())
+	return c
+
+
+func _stream_sample(vp: RID, label: String, world: World, sec: float) -> void:
+	var frame_ms: Array[float] = []
+	var render_cpu := 0.0
+	var phys := 0.0
+	var draws := 0.0
+	var prims := 0.0
+	var objs := 0.0
+	var began := Time.get_ticks_usec()
+	var previous := began
+	while previous - began < int(sec * 1000000.0):
+		await RenderingServer.frame_post_draw
+		if _hold.is_valid():
+			_hold.call()
+		var now := Time.get_ticks_usec()
+		frame_ms.append((now - previous) / 1000.0)
+		previous = now
+		render_cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+		phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+		draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		prims += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		objs += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)
+	var n := float(frame_ms.size())
+	frame_ms.sort()
+	var c := _world_census(world)
+	var rss := []
+	OS.execute("ps", ["-o", "rss=", "-p", str(OS.get_process_id())], rss)
+	var foot := _footprint_mib()
+	var awake := 0
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if not (s as Soldier).is_dead() and not (s as Soldier)._sleeping:
+			awake += 1
+	var animals_active := 0
+	for a in get_tree().get_nodes_in_group("animals"):
+		if (a as Node).can_process() and not (a as Animal).is_dead():
+			animals_active += 1
+	var chunks := "-"
+	var st = world.get("streamer")
+	if st != null and st.enabled:
+		chunks = st.stats_text()
+	var line := "STREAM %-18s %5.1f fps | frame %5.2f avg / %5.2f p95 / %5.1f worst | render-CPU %4.2f | physics %4.2f ms | %4.0f draws, %4.0fk tris, %4.0f objects drawn | RAM %d MiB footprint, %d MiB RSS, %d MiB static, %d MiB video (%d tex, %d buf) | nodes %d, objects %d | colliders %d shapes / %d bodies, physics active %d, pairs %d | meshes %d, multimeshes %d (%dk inst) | soldiers awake %d, animals active %d | chunks %s" % [
+		label, n * 1000.0 / ((previous - began) / 1000.0), (previous - began) / (n * 1000.0), frame_ms[int((n - 1) * 0.95)], frame_ms[-1],
+		render_cpu / n, phys / n, draws / n, prims / n / 1000.0, objs / n, foot,
+		int(String(rss[0]).strip_edges()) / 1024 if rss.size() > 0 else -1,
+		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED) / 1048576.0,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0,
+		Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_COUNT),
+		c.shapes, c.bodies, Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS),
+		Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), c.meshes, c.mmi, c.mm_instances / 1000, awake, animals_active, chunks]
+	print("[AutoTest] ", line)
+	results.append(line)
+
+
+## Textures referenced by the world's materials (and the player / soldiers): size each and total per folder.
+func _texture_dump() -> void:
+	var seen := {}
+	var mats: Array = []
+	var stack: Array = [get_tree().current_scene]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		stack.append_array(n.get_children())
+		if not (n is GeometryInstance3D):
+			continue
+		var g := n as GeometryInstance3D
+		mats.append(g.material_override)
+		mats.append(g.material_overlay)
+		var mesh: Mesh = null
+		if n is MeshInstance3D:
+			mesh = (n as MeshInstance3D).mesh
+			for k in (n as MeshInstance3D).get_surface_override_material_count():
+				mats.append((n as MeshInstance3D).get_surface_override_material(k))
+		elif n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh:
+			mesh = (n as MultiMeshInstance3D).multimesh.mesh
+		if mesh:
+			for k in mesh.get_surface_count():
+				mats.append(mesh.surface_get_material(k))
+	var texs := {}
+	for m in mats:
+		if m == null or seen.has(m):
+			continue
+		seen[m] = true
+		var props: Array = []
+		if m is ShaderMaterial and (m as ShaderMaterial).shader:
+			for u in (m as ShaderMaterial).shader.get_shader_uniform_list():
+				var v = (m as ShaderMaterial).get_shader_parameter(u.name)
+				if v is Texture2D:
+					texs[v] = true
+		else:
+			for pr in m.get_property_list():
+				if String(pr.name).ends_with("_texture"):
+					var v = m.get(pr.name)
+					if v is Texture2D:
+						texs[v] = true
+		if m.next_pass:
+			mats.append(m.next_pass)
+	var rows: Array = []
+	var total := 0
+	for t: Texture2D in texs:
+		var img := t.get_image()
+		if img == null:
+			continue
+		var bytes := img.get_data_size()
+		total += bytes
+		rows.append([bytes, t.get_width(), t.get_height(), img.get_format(), t.resource_path if t.resource_path != "" else t.get_class()])
+	rows.sort_custom(func(a, b): return a[0] > b[0])
+	var per := {}
+	for r in rows:
+		var key: String = String(r[4]).get_base_dir().trim_prefix("res://")
+		if key.contains("::"):
+			key = key.get_slice("::", 0)
+		per[key] = per.get(key, 0) + r[0]
+	print("[TexDump] %d textures in world materials, %.1f MiB" % [rows.size(), total / 1048576.0])
+	for i in mini(30, rows.size()):
+		print("[TexDump] %6.1f MiB %4dx%-4d fmt %2d %s" % [rows[i][0] / 1048576.0, rows[i][1], rows[i][2], rows[i][3], rows[i][4]])
+	var keys := per.keys()
+	keys.sort_custom(func(a, b): return per[a] > per[b])
+	for k in keys.slice(0, 20):
+		print("[TexDump] folder %6.1f MiB  %s" % [per[k] / 1048576.0, k])
+
+
+# ================================================================= world streaming: persistence / multiplayer
+
+## `--autotest=stream-persist`: change the world (loot a crate, kill a soldier, fell a tree, mine a deposit), stream the
+## monument and the chunks out and back in several times, and check nothing was reset or duplicated. A second
+## "player" standing at the monument must keep it loaded while the local player is far away.
+func _stream_persist(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	var mon := world.monument
+	var st := world.streamer
+	_check(st != null and st.enabled, "world streamer is running")
+	p.stats.health = 100000.0
+	world.wildlife.process_mode = Node.PROCESS_MODE_DISABLED
+	var centre := Vector2(IslandMap.MONUMENT.x, IslandMap.MONUMENT.y)
+	var vp := get_viewport().get_viewport_rid()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	# --- at the monument
+	_bench_place(p, map, centre + Vector2(-20.0, 1.5), -PI / 2.0, -0.05)
+	await _wait(2.0)
+	_check(mon.detail_state == MilitaryMonument.Detail.READY and mon._detail.visible and not mon.proxy.visible, "monument detail is loaded and drawn in the yard")
+	var pieces := _detail_counts(mon)
+	var see_through := MilitaryMonument.see_through.size()
+	results.append("INFO  detail layer: %s pieces, %d see-through fence bodies" % [str(pieces), see_through])
+	for s: Soldier in world.monument.soldiers:
+		if s:
+			s.debug_freeze = true
+	# loot: take the first stack out of crate 0
+	var crate: MilitaryCrate = mon.crates[0]
+	var taken := ""
+	for i in crate.inventory.size():
+		if crate.inventory.get_slot(i) != null:
+			taken = str(crate.inventory.get_slot(i))
+			crate.inventory.take_from(i, 999)
+			break
+	_check(taken != "", "took a stack out of a monument crate (%s)" % taken)
+	# kill the patrolling soldier
+	var victim: Soldier = mon.soldiers[2]
+	victim.take_damage(1000.0, p.global_position, victim.global_position + Vector3.UP)
+	await _wait(1.0)
+	_check(victim.is_dead(), "a soldier was killed")
+	# fell the tree nearest to the monument and mine the nearest deposit
+	var tree: TreeResourceNode = null
+	for t in world.resources.trees:
+		if t.alive and (tree == null or _flat_to(t.world_position(), centre) < _flat_to(tree.world_position(), centre)):
+			tree = t
+	tree.hit(10000.0, tree.world_position() + Vector3.UP, Vector3.UP, tree.world_position() + Vector3(2, 1.6, 0))
+	var dep: RockResourceNode = null
+	for d in world.resources.deposits:
+		if d.alive and (dep == null or _flat_to(d.world_position(), centre) < _flat_to(dep.world_position(), centre)):
+			dep = d
+	dep.hit(10000.0, dep.world_position() + Vector3.UP, Vector3.UP, dep.world_position() + Vector3(2, 1.6, 0))
+	# the stone drops at once; the logs only once the tree has fallen and settled
+	await _wait_for(func(): return get_tree().get_nodes_in_group("pickups").filter(func(pk): return pk.item_id == &"wood").size() >= 3, 12.0)
+	await _wait(3.0)
+	var before := _world_snapshot(world)
+	results.append("INFO  snapshot: %s" % _snapshot_summary(before))
+	var tex_near := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED) / 1048576.0
+	var buf_near := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0
+	var foot_near := _footprint_mib()
+	# --- far away: the farthest dry land from the monument
+	var far := centre
+	for gz in range(-240, 240, 8):
+		for gx in range(-240, 240, 8):
+			if map.height_at(gx, gz) > 2.5 and Vector2(gx, gz).distance_to(centre) > far.distance_to(centre):
+				far = Vector2(gx, gz)
+	results.append("INFO  farthest land from the monument: %s, %.0f m" % [str(far), far.distance_to(centre)])
+	_bench_place(p, map, far, 0.0, -0.05)
+	var unloaded := await _wait_for(func(): return mon.detail_state == MilitaryMonument.Detail.UNLOADED, 15.0)
+	_check(unloaded, "monument detail unloads when everybody is far away")
+	await _wait(1.0)
+	var tex_far := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED) / 1048576.0
+	var buf_far := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0
+	await _wait(2.0)
+	results.append("INFO  process footprint at the monument %d MiB, far away (detail unloaded) %d MiB" % [foot_near, _footprint_mib()])
+	results.append("INFO  GPU texture memory at the monument %.1f MiB, far away %.1f MiB (%.1f MiB freed); buffers %.1f -> %.1f MiB" % [
+		tex_near, tex_far, tex_near - tex_far, buf_near, buf_far])
+	_check(tex_far < tex_near - 20.0, "unloading the monument detail frees its textures (>20 MiB)")
+	var mchunk: WorldStreamer.Chunk = st.chunk_at(mon.global_position)
+	_check(not mchunk.colliders_on, "the monument chunk's colliders are off while nobody is near")
+	_check(MilitaryMonument.see_through.is_empty(), "fence see-through list cleared with the detail layer")
+	# --- multiplayer: another player stands in the yard while this one stays far away
+	var ghost := CharacterBody3D.new()
+	ghost.name = "RemotePlayerStandIn"
+	ghost.add_to_group("players")
+	get_tree().current_scene.add_child(ghost)
+	ghost.global_position = Vector3(centre.x, map.height_at(centre.x, centre.y) + 0.1, centre.y)
+	var loaded := await _wait_for(func(): return mon.detail_state == MilitaryMonument.Detail.READY, 10.0)
+	_check(loaded, "a second player at the monument makes the server load its detail layer")
+	await _wait(0.5)
+	_check(mchunk.colliders_on, "the monument chunk's colliders are on for the second player")
+	_check(not mon._detail.visible, "this peer's camera is far away: the detail layer is not drawn here")
+	await _wait(8.0)
+	_check(mon.detail_state == MilitaryMonument.Detail.READY, "the far player does not unload what the second player needs")
+	ghost.free()
+	unloaded = await _wait_for(func(): return mon.detail_state == MilitaryMonument.Detail.UNLOADED, 15.0)
+	_check(unloaded, "detail unloads again once the second player has left")
+	# --- drive back in, out and in again (25 m/s): streamed in ahead of the player, never synchronously
+	var sync0 := mon.detail_sync_builds
+	var path: Array[Vector2] = [far, centre + Vector2(-35.0, 2.0), centre + Vector2(-20.0, 1.5)]
+	await _stream_drive(p, map, vp, world, path, 25.0)
+	_check(mon.detail_state == MilitaryMonument.Detail.READY and mon._detail.visible, "detail streamed back in on the way to the monument")
+	_check(mon.detail_sync_builds == sync0, "no synchronous (hitching) detail build was needed at 25 m/s")
+	for k in 2:
+		await _stream_drive(p, map, vp, world, [centre + Vector2(-20.0, 1.5), far] as Array[Vector2], 40.0)
+		await _wait_for(func(): return mon.detail_state == MilitaryMonument.Detail.UNLOADED, 10.0)
+		await _stream_drive(p, map, vp, world, [far, centre + Vector2(-20.0, 1.5)] as Array[Vector2], 40.0)
+	await _wait(1.5)
+	results.append("INFO  monument detail loads %d, unloads %d, synchronous builds %d" % [mon.detail_loads, mon.detail_unloads, mon.detail_sync_builds])
+	_check(mon.detail_unloads >= 4 and mon.detail_loads >= 4, "monument streamed out and in repeatedly")
+	# --- everything as it was, nothing doubled
+	var after := _world_snapshot(world)
+	for key in before:
+		_check(str(before[key]) == str(after[key]), "unchanged after streaming: %s" % key)
+		if str(before[key]) != str(after[key]):
+			results.append("INFO    before %s" % str(before[key]).left(300))
+			results.append("INFO    after  %s" % str(after[key]).left(300))
+	_check(_detail_counts(mon) == pieces, "detail layer rebuilt with the same pieces (no duplicates)")
+	_check(MilitaryMonument.see_through.size() == see_through, "fence see-through bodies rebuilt once (%d)" % MilitaryMonument.see_through.size())
+	_check(mon.get_children().filter(func(c): return String(c.name).begins_with("Detail")).size() == 1, "exactly one detail layer under the monument")
+	# collision of the streamed-in buildings: a ray down onto the hangar roof hits the hangar, not the terrain
+	var hangar := Vector3(centre.x - 13.0, 40.0, centre.y - 14.2)
+	var hit := p.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(hangar, hangar + Vector3.DOWN * 60.0))
+	_check(not hit.is_empty() and hit.position.y > map.monument_height + 2.0, "streamed-in hangar has collision (ray hits its roof at y %.1f)" % (hit.position.y if hit else -1.0))
+	_bench_place(p, map, centre + Vector2(-20.0, 1.5), -PI / 2.0, -0.05)
+	await _wait(1.0)
+	_check(p.is_on_floor(), "player stands in the yard after the detail reloaded")
+	await _shot("stream_monument_reloaded")
+	# FarProxy look: just outside and just inside the swap distance, facing the monument
+	for d in [MilitaryMonument.SWAP_OUT + 15.0, MilitaryMonument.SWAP_IN - 15.0]:
+		var at := centre + Vector2(-d, 6.0)
+		_bench_place(p, map, at, -PI / 2.0, 0.0)
+		await _wait(1.5)
+		_check(mon.proxy.visible == (d > MilitaryMonument.SWAP_OUT), "%s drawn at %.0f m" % ["FarProxy" if d > MilitaryMonument.SWAP_OUT else "detail", d])
+		await _shot("stream_monument_%dm" % int(d))
+
+
+func _wait_for(cond: Callable, timeout: float) -> bool:
+	var t := 0.0
+	while t < timeout:
+		if cond.call():
+			return true
+		await _wait(0.1)
+		t += 0.1
+	return cond.call()
+
+
+func _flat_to(p: Vector3, c: Vector2) -> float:
+	return Vector2(p.x, p.z).distance_to(c)
+
+
+func _detail_counts(mon: MilitaryMonument) -> Array:
+	if mon._detail == null:
+		return []
+	return ["Structures", "Perimeter", "Props"].map(func(g): return mon._detail.get_node(g).get_child_count())
+
+
+## Everything that must survive streaming: crate contents, soldiers, trees, deposits, pickups, animals, group sizes.
+func _world_snapshot(world: World) -> Dictionary:
+	var crates := []
+	for c in get_tree().get_nodes_in_group("loot"):
+		crates.append([String(c.name), str((c as LootContainer).inventory.slots)])
+	crates.sort()
+	var soldiers := []
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		var so := s as Soldier
+		soldiers.append([String(so.name), so.state, so.health, so.global_position.snapped(Vector3.ONE * 0.05), str(so.inventory.slots) if so.is_dead() else ""])
+	soldiers.sort()
+	var trees_alive := world.resources.trees.filter(func(t): return t.alive).size()
+	var felled := []
+	for t in world.resources.trees:
+		if not t.alive:
+			felled.append(t.world_position().snapped(Vector3.ONE * 0.1))
+	var pickups := []
+	for pk in get_tree().get_nodes_in_group("pickups"):
+		pickups.append([String((pk as ResourcePickup).item_id), (pk as ResourcePickup).amount])
+	pickups.sort()
+	var animals := []
+	for a in get_tree().get_nodes_in_group("animals"):
+		animals.append([String(a.name), (a as Animal).health, (a as Animal).is_dead()])
+	animals.sort()
+	return {
+		"crates": crates, "soldiers": soldiers, "trees alive": trees_alive, "felled trees": felled,
+		"deposits alive": world.resources.deposits.filter(func(d): return d.alive).size(),
+		"deposit bodies": world.resources.get_node("StoneDeposits").get_child_count(),
+		"pickups": pickups, "animals": animals,
+		"group sizes": [get_tree().get_nodes_in_group("soldiers").size(), get_tree().get_nodes_in_group("military_crate").size(),
+			get_tree().get_nodes_in_group("loot").size(), get_tree().get_nodes_in_group("animals").size()],
+		"tree colliders": world.vegetation.find_children("*", "CollisionShape3D", true, false).filter(func(c): return not c.disabled).size(),
+	}
+
+
+func _snapshot_summary(s: Dictionary) -> String:
+	return "%d crates, %d soldiers (%d dead), %d trees alive, %d deposits alive, %d pickups, %d animals" % [s.crates.size(), s.soldiers.size(),
+		s.soldiers.filter(func(x): return x[1] == Soldier.State.DEAD).size(), s["trees alive"], s["deposits alive"], s.pickups.size(), s.animals.size()]
+
+
+## `--autotest=stream-shots`: the same view of the monument at the swap distance with the detail layer and with FarProxy
+## (popping check), and low views over far terrain where LOD 1/2 chunks meet (crack check).
+func _stream_shots(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	var mon := world.monument
+	world.streamer.enabled = false        # hold the layers exactly as set below
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for s: Soldier in mon.soldiers:
+		if s:
+			s.debug_freeze = true
+	var centre := Vector3(IslandMap.MONUMENT.x, map.monument_height, IslandMap.MONUMENT.y)
+	var cam := Camera3D.new()
+	cam.fov = 75.0
+	cam.far = 1500.0
+	get_tree().current_scene.add_child(cam)
+	cam.current = true
+	# viewpoints 240 m out with a clear line of sight over the heightmap to the yard
+	var dirs: Array = []
+	for k in 36:
+		var a := deg_to_rad(k * 10.0)
+		var at := centre + Vector3(cos(a), 0, sin(a)) * 240.0
+		at.y = maxf(map.height_at(at.x, at.z), 0.0) + 45.0
+		var clear := true
+		for i in range(1, 40):
+			var q := at.lerp(centre + Vector3.UP * 3.0, i / 40.0)
+			if map.height_at(q.x, q.z) > q.y - 1.0:
+				clear = false
+				break
+		if clear and (dirs.is_empty() or absf(angle_difference(deg_to_rad(dirs[-1]), a)) > 0.7):
+			dirs.append(k * 10.0)
+	results.append("INFO  clear viewpoints at 240 m: %s" % str(dirs))
+	for dir_deg in dirs.slice(0, 3):
+		var dir := Vector3(cos(deg_to_rad(dir_deg)), 0, sin(deg_to_rad(dir_deg)))
+		var at := centre + dir * 240.0
+		at.y = maxf(map.height_at(at.x, at.z), 0.0) + 45.0
+		cam.global_position = at
+		cam.look_at(centre + Vector3.UP * 4.0)
+		p.global_position = at + Vector3(0, -28.0, 0)
+		for layer in ["detail", "proxy"]:
+			mon._detail.visible = layer == "detail"
+			mon.proxy.visible = layer == "proxy"
+			await _wait(0.6)
+			await _shot("swap_%d_%s" % [int(dir_deg), layer])
+			await _stream_sample(get_viewport().get_viewport_rid(), "view%d-%s" % [int(dir_deg), layer], world, 2.0)
+	mon._detail.visible = true
+	mon.proxy.visible = false
+	# terrain: look across the island from low down on the west hills and from the beach, LOD 0 / 1 / 2 all in view
+	var views := [[Vector2(-150, -40), Vector2(60, 40), 3.0], [map.wake_spot, Vector2(-100, -60), 2.0], [Vector2(0, 0), Vector2(-200, 150), 60.0]]
+	for i in views.size():
+		var v: Array = views[i]
+		var a: Vector2 = v[0]
+		var b: Vector2 = v[1]
+		cam.global_position = Vector3(a.x, maxf(map.height_at(a.x, a.y), 0.0) + v[2], a.y)
+		cam.look_at(Vector3(b.x, map.height_at(b.x, b.y), b.y))
+		p.global_position = Vector3(a.x, map.height_at(a.x, a.y) + 0.1, a.y)
+		await _wait(0.8)
+		await _shot("terrain_lod_%d" % i)
+	cam.queue_free()
+
+
+## macOS phys_footprint (what Activity Monitor shows as Memory; on Apple Silicon it includes GPU allocations).
+func _footprint_mib() -> int:
+	var out := []
+	if OS.get_name() != "macOS" or OS.execute("footprint", ["-p", str(OS.get_process_id())], out) != 0 or out.is_empty():
+		return -1
+	var txt := String(out[0])
+	var i := txt.find("Footprint:")
+	if i < 0:
+		return -1
+	var parts := txt.substr(i + 10).strip_edges().split(" ")
+	var v := float(parts[0])
+	match parts[1]:
+		"KB": return int(v / 1024.0)
+		"MB": return int(v)
+		"GB": return int(v * 1024.0)
+	return -1
+
+
+# ================================================================= death, backpack, beach respawn, sleeping bags
+# Targeted: only the death / respawn feature. Uses its own save file (--save=user://saves/autotest_bags.json).
+
+func _count_all(inv: Inventory) -> Dictionary:
+	var c := {}
+	for s in inv.slots:
+		if s != null:
+			c[s.id] = c.get(s.id, 0) + int(s.qty)
+	return c
+
+
+func _flat_spot_near(world: World, around: Vector3) -> Vector3:
+	for r: float in [0.0, 6.0, 12.0, 18.0, 26.0, 34.0]:
+		for k in 12:
+			var d := Vector3(cos(k * TAU / 12.0), 0, sin(k * TAU / 12.0)) * r
+			var p := around + d
+			p.y = world.map.height_at(p.x, p.z)
+			var ahead := p + Vector3(0, 0, -2.8)
+			ahead.y = world.map.height_at(ahead.x, ahead.z)
+			var xf := Transform3D(Basis.IDENTITY, ahead)
+			if SleepingBag.check_spot(world, xf, world.get_world_3d().direct_space_state) == "" and p.y > 1.0:
+				return p
+	return around
+
+
+func _death_respawn_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	var world := get_tree().current_scene.get_node("World") as World
+	var rs := world.respawn
+	var map_ui: MapUI = get_tree().current_scene.get_node("UI").map_ui
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var inv := inter.inventory
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir + "death"))
+	results.append("INFO  save file: %s" % rs.save_path)
+	_check(rs.save_path.contains("autotest"), "test uses its own save file (never the player's world)")
+	for id in rs.bags.keys():
+		rs.server_remove_bag(id)
+	await _frames(2)
+
+	# ---- beach spawn points
+	var pts := rs.beach.points
+	results.append("INFO  beach spawn points: %d" % pts.size())
+	_check(pts.size() >= 8, "a set of beach spawn points exists (%d)" % pts.size())
+	var bad := 0
+	var dirs := {}
+	for xf in pts:
+		var o := xf.origin
+		var h := world.map.height_at(o.x, o.z)
+		if h < 0.6 or h > 2.6 or world.map.monument_dist(o.x, o.z) < BeachSpawns.MONUMENT_CLEAR:
+			bad += 1
+		dirs[int((atan2(o.z, o.x) + PI) / (TAU / 4.0)) % 4] = true
+	_check(bad == 0, "every beach point is on sand, out of the water and away from the monument")
+	_check(dirs.size() == 4, "beach points spread round the island (%d of 4 quarters)" % dirs.size())
+
+	# ---- craft a sleeping bag (existing crafting queue, 12 cloth)
+	var crafting := p.get_node("Crafting") as CraftingQueue
+	var recipe := crafting.recipe_for(&"sleeping_bag")
+	_check(recipe != null and recipe.cost.get(&"cloth", 0) == 12, "sleeping bag recipe: 12 cloth")
+	inv.add_item(&"cloth", 12)
+	var cloth0 := inv.count(&"cloth")
+	_check(crafting.enqueue(recipe, 1), "sleeping bag queued")
+	var t := 0.0
+	while inv.count(&"sleeping_bag") == 0 and t < 15.0:
+		await _wait(0.25)
+		t += 0.25
+	_check(inv.count(&"sleeping_bag") == 1 and inv.count(&"cloth") == cloth0 - 12, "sleeping bag crafted from cloth")
+
+	# ---- placement: preview, invalid spots, place
+	var spot := _flat_spot_near(world, world.camp_transform().origin + Vector3(-14, 0, 6))
+	p.global_transform = Transform3D(Basis.IDENTITY, spot + Vector3(0, 0.1, 0))
+	p.velocity = Vector3.ZERO
+	p.head.look(0, deg_to_rad(-38.0) - p.head.pitch)
+	var bag_slot := -1
+	for i in Inventory.HOTBAR_SIZE:
+		var s = inv.get_slot(i)
+		if s != null and s.id == &"sleeping_bag":
+			bag_slot = i
+	if bag_slot < 0:
+		bag_slot = 5
+		var from := -1
+		for i in inv.size():
+			var s = inv.get_slot(i)
+			if s != null and s.id == &"sleeping_bag":
+				from = i
+		inv.move(from, bag_slot)
+	inter.select_slot(bag_slot)
+	await _wait(0.6)
+	var pc := p.get_node("Placement") as PlacementController
+	_check(pc.active_item() == &"sleeping_bag", "placement mode on with the bag selected")
+	_check(pc.is_valid(), "preview is valid on flat open ground (%s)" % pc._reason)
+	await _shot("death/01_bag_preview")
+	await _tap(KEY_R)
+	await _wait(0.2)
+	_check(absf(pc._rot - PI / 4.0) < 0.01, "R rotates the preview 45 degrees")
+	pc._rot = 0.0
+	# blocked spots (checked by the same rule the server uses)
+	var sea := Vector3(240, 0, 0)
+	_check(SleepingBag.check_spot(world, Transform3D(Basis.IDENTITY, sea), world.get_world_3d().direct_space_state) != "",
+		"water is refused")
+	var mon := Vector3(IslandMap.MONUMENT.x, 0, IslandMap.MONUMENT.y)
+	mon.y = world.map.height_at(mon.x, mon.z)
+	_check(SleepingBag.check_spot(world, Transform3D(Basis.IDENTITY, mon), world.get_world_3d().direct_space_state) != "",
+		"the military station is refused")
+	var rock_e = null
+	for e in world.props.placed:
+		if e[1] > 1.5 and (e[0] as Vector3).distance_to(spot) < 120.0:
+			rock_e = e
+			break
+	if rock_e != null:
+		var rp: Vector3 = rock_e[0]
+		p.global_position = rp + Vector3(0, 30, 0)        # pull the streamed colliders in around the rock
+		await _wait(0.8)
+		rp.y = world.map.height_at(rp.x, rp.z)
+		var why := SleepingBag.check_spot(world, Transform3D(Basis.IDENTITY, rp), world.get_world_3d().direct_space_state)
+		_check(why != "", "a rock is refused (%s)" % why)
+		p.global_transform = Transform3D(Basis.IDENTITY, spot + Vector3(0, 0.1, 0))
+		p.velocity = Vector3.ZERO
+		await _wait(0.6)
+	# place with LMB
+	_click(true)
+	await _frames(3)
+	_click(false)
+	await _wait(0.4)
+	_check(rs.bags.size() == 1 and inv.count(&"sleeping_bag") == 0, "LMB places the bag (bags: %d)" % rs.bags.size())
+	var bag: SleepingBag = rs.bags.values()[0] if rs.bags.size() > 0 else null
+	if bag == null:
+		return
+	_check(bag.owner_key == Game.player_name, "the bag belongs to the player")
+	_check(bag.get_node("Model") != null and bag.get_node("Model").find_children("*", "MeshInstance3D", true, false).size() > 0,
+		"the bag shows the supplied model")
+	var on_ground := absf(bag.global_position.y - world.map.height_at(bag.global_position.x, bag.global_position.z))
+	_check(on_ground < 0.1, "the bag lies on the terrain (%.2f m)" % on_ground)
+	var saved := FileAccess.get_file_as_string(rs.save_path)
+	_check(saved.contains("\"owner\": \"%s\"" % Game.player_name), "the bag is written to the world save")
+	var dup_xf := bag.global_transform
+	_check(SleepingBag.check_spot(world, dup_xf, world.get_world_3d().direct_space_state) != "", "a second bag on top is refused")
+	await _third_person_shot(p, "death/02_bag_placed", 0.4)
+	var bc := Camera3D.new()
+	get_tree().current_scene.add_child(bc)
+	bc.global_position = bag.global_position + bag.global_basis.x * 2.2 + Vector3(0, 1.6, 0) + bag.global_basis.z * 1.2
+	bc.look_at(bag.global_position + Vector3(0, 0.1, 0))
+	bc.fov = 55
+	bc.current = true
+	await _wait(0.3)
+	await _shot("death/02b_bag_closeup")
+	p.head.camera.current = true
+	bc.queue_free()
+	results.append("INFO  bag at %s" % bag.global_position)
+
+	# ---- kit for the death: weapon + ammo + armour worn + tools
+	inv.add_item(&"ak47", 1, {"ammo": 17})
+	inv.add_item(&"rifle_ammo", 45)
+	inv.add_item(&"bandage", 3)
+	inv.add_item(&"leather_helmet", 1)
+	inv.add_item(&"hide_vest", 1)
+	for i in inv.size():
+		var s = inv.get_slot(i)
+		if s != null and (s.id == &"leather_helmet" or s.id == &"hide_vest") and not inv.is_equip_slot(i):
+			inv.toggle_equip(i)
+	await _wait(0.3)
+	_check(inv.equipped().size() == 2, "helmet and vest worn before death")
+	var before := _count_all(inv)
+	results.append("INFO  carried before death: %s" % str(before))
+
+	# ---- death by a wolf, 12 m from the bag
+	var dspot := _flat_spot_near(world, bag.global_position + Vector3(12, 0, 4))
+	p.global_transform = Transform3D(Basis(Vector3.UP, 0.6), dspot + Vector3(0, 0.05, 0))
+	p.velocity = Vector3.ZERO
+	await _wait(0.5)
+	var death_pos := p.global_position
+	p.stats.damage(500.0, p.global_position + Vector3.FORWARD, {"kind": "wolf", "name": "Wolf"})
+	await _frames(2)
+	_check(Game.state == Game.State.DEAD, "player is dead")
+	_check(_count_all(inv).is_empty(), "the inventory (and worn armour) is empty after death")
+	var packs := get_tree().get_nodes_in_group("death_backpack")
+	_check(packs.size() == 1, "one backpack dropped (%d)" % packs.size())
+	var pack: DeathBackpack = packs[0] if packs.size() > 0 else null
+	if pack:
+		_check(Vector2(pack.global_position.x - death_pos.x, pack.global_position.z - death_pos.z).length() < 0.2,
+			"backpack at the exact death spot")
+		_check(_count_all(pack.inventory) == before, "backpack holds every item carried and worn (no loss, no extras)")
+	await _wait(0.7)
+	await _shot("death/03_falling")
+	await _wait(1.2)
+	await _shot("death/04_on_ground")
+	_check(rs.server_player_died(1, death_pos, 0.0, [{"id": &"ak47", "qty": 1}], {}) == 0,
+		"a second death report for the same death is refused (no second drop)")
+	_check(get_tree().get_nodes_in_group("death_backpack").size() == 1, "still exactly one backpack")
+	_check(not map_ui.visible, "no screen covers the death fall")
+	await _wait(PlayerController.DEATH_SEQUENCE - 1.9 + 0.3)
+	_check(Game.state == Game.State.RESPAWN and map_ui.visible, "the map opens as the respawn screen after the fall")
+	_check(map_ui._cause_label.text == "Killed by a wolf", "cause shown: '%s'" % map_ui._cause_label.text)
+	_check(map_ui.respawn_info.get("bags", []).size() == 1, "the player's bag is offered on the map")
+	_check(map_ui._choice_buttons.has(0) and map_ui._choice_buttons.size() == 2, "choices: random beach + the bag")
+	await _shot("death/05_respawn_map")
+
+	# ---- respawn at the bag (click it on the map)
+	var bp := bag.global_position
+	var bag_view := map_ui.world_to_view(Vector2(bp.x, bp.z))
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = bag_view
+	map_ui._on_view_input(click)
+	click = click.duplicate()
+	click.pressed = false
+	map_ui._on_view_input(click)
+	_check(map_ui.respawn_choice == bag.bag_id, "clicking the bag on the map selects it")
+	await _shot("death/06_bag_selected")
+	var did := p.death_id
+	map_ui.confirm_respawn()
+	await _wait(0.3)
+	_check(Game.state == Game.State.PLAYING and not p.stats.dead, "respawned")
+	var d_bag := Vector2(p.global_position.x - bp.x, p.global_position.z - bp.z).length()
+	_check(d_bag < 2.2 and d_bag > 0.7, "woke up beside the sleeping bag (%.2f m)" % d_bag)
+	_check(p.global_position.y > world.map.height_at(p.global_position.x, p.global_position.z) - 0.05, "standing on the ground")
+	_check(_count_all(inv).keys().size() == PlayerController.RESPAWN_KIT.size() and inv.count(&"ak47") == 0,
+		"fresh castaway kit, old inventory not given back")
+	var pos_after := p.global_position
+	rs.request_respawn(did, 0)
+	await _frames(3)
+	_check(p.global_position.distance_to(pos_after) < 0.01, "the same death cannot be used to respawn twice")
+	await _wait(0.6)
+	await _third_person_shot(p, "death/07_woke_at_bag", 0.3)
+
+	# ---- loot the backpack back (it stayed after the respawn)
+	_check(is_instance_valid(pack), "backpack still there after respawning")
+	if is_instance_valid(pack):
+		_stand_near(p, pack.global_position, 1.6)
+		_aim_at(p, pack.global_position + Vector3(0, 0.1, 0))
+		await _wait(0.4)
+		_check(inter.target_interactable == pack, "aiming at the backpack (prompt: %s)" %
+			(inter.target_interactable.interact_prompt() if inter.target_interactable else "none"))
+		await _shot("death/08_backpack")
+		await _tap(KEY_E)
+		await _wait(0.3)
+		_check(Game.state == Game.State.INVENTORY and Game.container == pack, "E opens the backpack in the loot screen")
+		await _shot("death/09_backpack_open")
+		var ui: InventoryUI = get_tree().current_scene.get_node("UI").inventory_ui
+		ui.take_all()
+		await _wait(0.2)
+		ui.take_all()
+		await _wait(0.2)
+		var after := _count_all(inv)
+		var ok := true
+		for id in before:
+			if after.get(id, 0) < before[id]:
+				ok = false
+		_check(ok, "every item came back from the backpack")
+		_check(after.get(&"ak47", 0) == 1 and after.get(&"rifle_ammo", 0) == before[&"rifle_ammo"], "no duplication (1 AK, %d ammo)" % after.get(&"rifle_ammo", 0))
+		_check(pack.is_empty(), "backpack empty")
+		Game.set_state(Game.State.PLAYING)
+		await _frames(4)
+		_check(not is_instance_valid(pack) or pack.is_queued_for_deletion(), "the empty backpack disappears")
+
+	# ---- beach respawns (fall death, unknown cause), never the same spot twice in a row
+	rs.server_remove_bag(bag.bag_id)
+	await _frames(2)
+	_check(rs.bags.is_empty() and not FileAccess.get_file_as_string(rs.save_path).contains("\"owner\""), "picked-up bag removed and unsaved")
+	var beach_hits: Array[Vector3] = []
+	for k in 3:
+		if k == 0:
+			# a real fall: 30 m above flat ground
+			var fp := _flat_spot_near(world, world.camp_transform().origin + Vector3(10, 0, -10))
+			p.global_transform = Transform3D(Basis.IDENTITY, fp + Vector3(0, 30.0, 0))
+			p.velocity = Vector3.ZERO
+			var tt := 0.0
+			while Game.state == Game.State.PLAYING and tt < 5.0:
+				await _frames(1)
+				tt += get_process_delta_time()
+			_check(p.stats.dead and p.stats.death_cause.get("kind", "") == "fall", "a 30 m fall kills (fall damage)")
+		else:
+			p.stats.damage(999.0, p.global_position)
+		await _wait(PlayerController.DEATH_SEQUENCE + 0.3)
+		_check(Game.state == Game.State.RESPAWN, "respawn map %d open" % (k + 1))
+		var want := "Died from a fall" if k == 0 else "Cause of death unknown"
+		_check(map_ui._cause_label.text == want, "cause: '%s'" % map_ui._cause_label.text)
+		_check(map_ui.respawn_info.get("bags", []).is_empty() and map_ui._choice_buttons.size() == 1, "removed bag not offered")
+		if k == 1:
+			# a stale bag id is refused by the server, the map stays open with a message
+			var stale_death := p.death_id
+			rs.request_respawn(stale_death, bag.bag_id if is_instance_valid(bag) else 99)
+			await _frames(3)
+			_check(Game.state == Game.State.RESPAWN and map_ui._error_label.text != "", "a missing bag is refused (%s)" % map_ui._error_label.text)
+		if k == 0:
+			await _shot("death/10_respawn_map_fall")
+		map_ui.confirm_respawn()
+		await _wait(0.4)
+		_check(Game.state == Game.State.PLAYING, "beach respawn %d" % (k + 1))
+		var here := p.global_position
+		var near := 1e9
+		for xf in rs.beach.points:
+			near = minf(near, xf.origin.distance_to(here))
+		_check(near < 0.5, "on a beach spawn point (%.2f m)" % near)
+		_check(world.map.height_at(here.x, here.z) > 0.5, "out of the water (h %.2f)" % world.map.height_at(here.x, here.z))
+		beach_hits.append(here)
+		if k == 0:
+			await _wait(0.8)
+			await _third_person_shot(p, "death/11_beach_respawn", 0.3)
+	_check(beach_hits[0].distance_to(beach_hits[1]) > 5.0 and beach_hits[1].distance_to(beach_hits[2]) > 5.0
+		and beach_hits[0].distance_to(beach_hits[2]) > 5.0, "three different beaches")
+	results.append("INFO  beaches: %s" % str(beach_hits))
+	_check(get_tree().get_nodes_in_group("death_backpack").size() == 3, "each beach death left its own backpack (%d)" % get_tree().get_nodes_in_group("death_backpack").size())
+
+	# ---- leave one bag in the save for the persistence run
+	inv.add_item(&"sleeping_bag", 1)
+	var xf := Transform3D(Basis(Vector3.UP, 0.4), _flat_spot_near(world, world.camp_transform().origin + Vector3(-14, 0, 6)) + Vector3(0, 0, -2.8))
+	xf.origin.y = world.map.height_at(xf.origin.x, xf.origin.z)
+	rs.request_place(xf)
+	await _frames(2)
+	_check(rs.bags.size() == 1, "bag placed for the persistence run")
+	results.append("INFO  persisted bag at %s" % xf.origin)
+
+
+## Second run with the same save file: the bag placed by death-respawn is back, still a respawn point.
+func _bag_persist_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	var world := get_tree().current_scene.get_node("World") as World
+	var rs := world.respawn
+	_check(rs.bags.size() == 1, "the saved bag is loaded with the world (%d)" % rs.bags.size())
+	if rs.bags.is_empty():
+		return
+	var bag: SleepingBag = rs.bags.values()[0]
+	_check(bag.owner_key == Game.player_name, "ownership kept across restarts")
+	results.append("INFO  loaded bag at %s" % bag.global_position)
+	p.stats.damage(999.0, p.global_position)
+	await _wait(PlayerController.DEATH_SEQUENCE + 0.3)
+	var map_ui: MapUI = get_tree().current_scene.get_node("UI").map_ui
+	_check(map_ui.respawn_info.get("bags", []).size() == 1, "the loaded bag is offered on the respawn map")
+	map_ui._select_choice(bag.bag_id)
+	map_ui.confirm_respawn()
+	await _wait(0.3)
+	var d := Vector2(p.global_position.x - bag.global_position.x, p.global_position.z - bag.global_position.z).length()
+	_check(Game.state == Game.State.PLAYING and d < 2.2, "respawned at the loaded bag (%.2f m)" % d)
+	rs.server_remove_bag(bag.bag_id)
+
+
+## The military crates use the user's box model (no lid / effects), still loot normally and disappear when emptied.
+func _mil_crate_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir + "death"))
+	var crates := get_tree().get_nodes_in_group("military_crate")
+	_check(crates.size() > 0, "military crates exist (%d)" % crates.size())
+	var all_box := true
+	for c: MilitaryCrate in crates:
+		var m := c.get_node_or_null("Model")
+		if m == null or m.find_child("MilitaryBox*", true, false) == null or c._lid != null:
+			all_box = false
+	_check(all_box, "every crate (all kinds) shows the supplied military box, no lid part")
+	var crate: MilitaryCrate = null
+	for c: MilitaryCrate in crates:
+		if not c.is_empty():
+			crate = c
+			break
+	if crate == null:
+		return
+	_stand_near(p, crate.global_position, 1.7)
+	await _wait(0.6)
+	_aim_at(p, crate.global_position + Vector3(0, 0.15, 0))
+	await _wait(0.4)
+	await _shot("death/20_mil_box")
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	_check(inter.target_interactable == crate, "aiming at the box: %s" % (crate.interact_prompt()))
+	var before := _count_all(inter.inventory)
+	var inside := _count_all(crate.inventory)
+	await _tap(KEY_E)
+	await _wait(0.3)
+	_check(Game.state == Game.State.INVENTORY and Game.container == crate, "E opens the loot screen")
+	await _shot("death/21_mil_box_open")
+	var ui: InventoryUI = get_tree().current_scene.get_node("UI").inventory_ui
+	ui.take_all()
+	await _wait(0.2)
+	var after := _count_all(inter.inventory)
+	var ok := true
+	for id in inside:
+		if after.get(id, 0) - before.get(id, 0) != inside[id]:
+			ok = false
+	_check(ok and crate.is_empty(), "all loot taken exactly once (%s)" % str(inside))
+	_check(crate.visible, "box still there while the loot screen is open")
+	Game.set_state(Game.State.PLAYING)
+	await _frames(4)
+	_check(not crate.visible and not crate.present, "the emptied box disappears")
+	await _wait(0.2)
+	_check(inter.target_interactable != crate, "a vanished box cannot be interacted with")
+	await _shot("death/22_mil_box_gone")
+	crate.refill()
+	await _frames(3)
+	_check(crate.visible and crate.present and not crate.is_empty(), "the box comes back when it refills")
+
+
+# ================================================================= island-wide performance survey
+
+## `--autotest=island-bench [--tag=before]`: the same spots over the WHOLE island every run (every land cell of a
+## 64 m grid, plus the wake-up beach, the densest forest and the monument), camera at eye height looking toward the
+## island centre, current graphics settings, soldiers and wildlife running normally (they are part of the cost).
+## Each spot: settle 1.5 s, sample 2 s. One STREAM line per spot (frame time, draws, objects, memory, nodes,
+## physics, NPCs) and a summary of the slowest spots, so before / after runs compare 1:1.
+func _island_bench(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the island benchmark requires a rendered window")
+		return
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	var tag := "run"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tag="):
+			tag = a.get_slice("=", 1)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	p.stats.health = 1.0e9
+	p.stats.food = 100.0
+	p.stats.water = 100.0
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir + "island"))
+	results.append("INFO  tag %s, look %s, quality %s, window %s" % [tag, Graphics.look, Graphics.quality, str(DisplayServer.window_get_size())])
+	var spots: Array = [["beach", map.wake_spot]]
+	var forest := Vector2.ZERO
+	var best := -1.0
+	for gz in range(-200, 200, 6):
+		for gx in range(-200, 200, 6):
+			if map.height_at(gx, gz) < 6.0 or map.near_monument(gx, gz, 30.0) or map.normal_at(gx, gz).y < 0.9:
+				continue
+			var f := map.forest_at(gx, gz)
+			if f > best:
+				best = f
+				forest = Vector2(gx, gz)
+	spots.append(["forest", forest])
+	spots.append(["monument", IslandMap.MONUMENT + Vector2(-35.0, 2.0)])
+	for j in 8:
+		for i in 8:
+			var c := Vector2(-IslandMap.HALF + (i + 0.5) * 64.0, -IslandMap.HALF + (j + 0.5) * 64.0)
+			# nearest dry, walkable point in the cell
+			var found := Vector2.INF
+			for k in 25:
+				var q := c + Vector2((k % 5 - 2) * 10.0, (k / 5 - 2) * 10.0)
+				if map.height_at(q.x, q.y) > 2.0 and map.normal_at(q.x, q.y).y > 0.8 and map.is_inside(q.x, q.y, 10.0):
+					if found == Vector2.INF or q.distance_to(c) < found.distance_to(c):
+						found = q
+			if found != Vector2.INF:
+				spots.append([MapUI.grid_name(found), found])
+	var fps_by := []
+	for spot in spots:
+		var at: Vector2 = spot[1]
+		var to_c := -at.normalized() if at.length() > 1.0 else Vector2(0, -1)
+		var yaw := atan2(-to_c.x, -to_c.y)
+		_hold = func() -> void: _bench_place(p, map, at, yaw, -0.03)
+		_hold.call()
+		var t := 0.0
+		while t < 1.5:
+			await get_tree().process_frame
+			_hold.call()
+			t += get_process_delta_time()
+		if spot[0] in ["beach", "forest", "monument"] or spot[0] in ["A4", "B2", "C6", "D2", "E3", "F2", "G4", "B5", "D7"]:
+			await _shot("island/%s_%s" % [tag, spot[0]])
+		var t0 := Time.get_ticks_usec()
+		var f0 := Engine.get_frames_drawn()
+		await _stream_sample(vp, "%s (%d,%d)" % [spot[0], roundi(at.x), roundi(at.y)], world, 2.0)
+		var fps := (Engine.get_frames_drawn() - f0) / ((Time.get_ticks_usec() - t0) / 1e6)
+		fps_by.append([fps, spot[0], at])
+		_hold = Callable()
+	fps_by.sort_custom(func(a, b): return a[0] < b[0])
+	var total := 0.0
+	for e in fps_by:
+		total += e[0]
+	results.append("SUMMARY %s: %d spots, mean %.1f fps, slowest: %s" % [tag, fps_by.size(), total / fps_by.size(),
+		", ".join(fps_by.slice(0, 8).map(func(e): return "%s %.1f" % [e[1], e[0]]))])
+
+
+## `--autotest=island-walk [--tag=X]`: really walks (sprint input, real physics, NPCs live) from the wake-up beach
+## across the island to the far north side and back along the east, like a player travelling. Logs every second:
+## fps, worst frame, physics steps actually run per second (below ~60 = the game runs in slow motion), metres
+## covered, nodes, awake NPCs. Steers toward waypoints, jumps when stuck.
+func _island_walk(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the island walk requires a rendered window")
+		return
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	var tag := "run"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tag="):
+			tag = a.get_slice("=", 1)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	p.stats.health = 1.0e9
+	var route: Array[Vector2] = [map.wake_spot, Vector2(20, 100), Vector2(-30, 30), Vector2(-40, -60), Vector2(10, -150),
+		Vector2(90, -150), Vector2(160, -80), Vector2(170, 20), Vector2(100, 120), map.wake_spot]
+	var wp := 1
+	var sec_t0 := Time.get_ticks_usec()
+	var f0 := Engine.get_frames_drawn()
+	var ph0 := Engine.get_physics_frames()
+	var worst := 0.0
+	var prev := sec_t0
+	var dist := 0.0
+	var last_pos := p.global_position
+	var stuck_t := 0.0
+	var secs: Array = []
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var started := Time.get_ticks_msec()
+	var limit := 240000
+	var unstick := "--unstick" in OS.get_cmdline_user_args()
+	var stuck_long := 0.0
+	var strafe_t := 0.0
+	var strafe_dir := 1
+	for a in OS.get_cmdline_user_args():
+		if a == "--prof-animals":
+			Animal.profile = true
+		if a.begins_with("--off="):
+			var off := a.get_slice("=", 1).split(",")
+			for g in ["animals", "soldiers"]:
+				if g in off:
+					for n in get_tree().get_nodes_in_group(g):
+						n.process_mode = Node.PROCESS_MODE_DISABLED
+			for path in off:
+				var n := get_tree().current_scene.get_node_or_null(path)
+				if n:
+					n.process_mode = Node.PROCESS_MODE_DISABLED
+					print("[AutoTest] disabled ", path)
+		if a.begins_with("--secs="):
+			limit = int(a.get_slice("=", 1)) * 1000
+	while wp < route.size() and Time.get_ticks_msec() - started < limit:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		worst = maxf(worst, (now - prev) / 1000.0)
+		prev = now
+		var target: Vector2 = route[wp]
+		var here := Vector2(p.global_position.x, p.global_position.z)
+		var to := target - here
+		if to.length() < 6.0:
+			wp += 1
+			continue
+		p.rotation.y = atan2(-to.x, -to.y)
+		p.stats.stamina = 100.0
+		var moved := Vector2(p.global_position.x - last_pos.x, p.global_position.z - last_pos.z).length()
+		dist += moved
+		last_pos = p.global_position
+		stuck_t = stuck_t + get_process_delta_time() if moved < 0.01 else 0.0
+		var probe_phase := -1
+		if "--probe" in OS.get_cmdline_user_args() and secs.size() >= 50:
+			probe_phase = ((secs.size() - 50) / 4) % 6
+			var names := ["all on", "animals off", "soldiers off", "player physics off", "no jumping", "world chunks off"]
+			probe_label = names[probe_phase]
+			for a in get_tree().get_nodes_in_group("animals"):
+				a.set_physics_process(probe_phase != 1)
+			for s2 in get_tree().get_nodes_in_group("soldiers"):
+				s2.set_physics_process(probe_phase != 2)
+			p.set_physics_process(probe_phase != 3)
+		if moved < 0.01:
+			stuck_long += get_process_delta_time()
+		elif strafe_t <= 0.0:
+			stuck_long = 0.0
+		if unstick and stuck_long > 2.5 and strafe_t <= 0.0:
+			strafe_t = 1.6
+			strafe_dir = -strafe_dir
+			stuck_long = 0.0
+		if strafe_t > 0.0:
+			strafe_t -= get_process_delta_time()
+			Input.action_press("move_right" if strafe_dir > 0 else "move_left")
+			Input.action_release("move_forward")
+			if strafe_t <= 0.0:
+				Input.action_release("move_right")
+				Input.action_release("move_left")
+				Input.action_press("move_forward")
+		if stuck_t > 0.4 and p.is_on_floor() and probe_phase != 4:
+			p.velocity.y = p.jump_velocity
+			stuck_t = 0.0
+		if now - sec_t0 >= 1000000:
+			var el := (now - sec_t0) / 1e6
+			var awake := get_tree().get_nodes_in_group("soldiers").filter(func(s): return not s.is_dead() and not s._sleeping).size()
+			var anim := get_tree().get_nodes_in_group("animals").filter(func(a): return a.can_process() and not a.is_dead()).size()
+			var line := "WALK %s t=%3d s at %-4s (%4d,%4d) | %5.1f fps | worst %6.1f ms | physics %3d steps/s | %4.1f m/s | nodes %d | soldiers awake %d, animals active %d | phys %4.1f ms" % [
+				tag, secs.size(), MapUI.grid_name(here), roundi(here.x), roundi(here.y), (Engine.get_frames_drawn() - f0) / el, worst,
+				roundi((Engine.get_physics_frames() - ph0) / el), dist / el, Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+				awake, anim, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0]
+			line += " | proc %4.1f ms | objects %d | pairs %d active %d | %s" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS),
+				Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), _near_npcs(p)]
+			var vpr := get_viewport().get_viewport_rid()
+			line += " | render-CPU %.1f ms, %d draws, %dk tris, %d objs | cam y %.2f above ground, pitch %.2f, hp %.0f" % [
+				RenderingServer.viewport_get_measured_render_time_cpu(vpr) + RenderingServer.get_frame_setup_time_cpu(),
+				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
+				p.head.camera.global_position.y - map.height_at(p.head.camera.global_position.x, p.head.camera.global_position.z),
+				p.head.pitch, p.stats.health]
+			if (Engine.get_frames_drawn() - f0) / el < 15.0 and not _slow_shot:
+				_slow_shot = true
+				await _shot("island/slow_view")
+				await _third_person_shot(p, "island/slow_3p", 0.1)
+			if Animal.profile:
+				var keys := Animal.prof.keys()
+				keys.sort_custom(func(x, y): return Animal.prof[x] > Animal.prof[y])
+				var top := []
+				for k in keys.slice(0, 3):
+					top.append("%s %.1f ms" % [k, Animal.prof[k] / 1000.0])
+				line += " | ANIMALS " + ", ".join(top)
+				Animal.prof.clear()
+			if probe_label != "":
+				line += " | PROBE " + probe_label
+			secs.append([(Engine.get_frames_drawn() - f0) / el, worst, (Engine.get_physics_frames() - ph0) / el, dist / el, MapUI.grid_name(here)])
+			results.append(line)
+			print("[AutoTest] ", line)
+			sec_t0 = now
+			f0 = Engine.get_frames_drawn()
+			ph0 = Engine.get_physics_frames()
+			worst = 0.0
+			dist = 0.0
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	var n := float(secs.size())
+	var fps := 0.0
+	var slow := 0
+	var hitch := 0
+	var low: Array = []
+	for e in secs:
+		fps += e[0]
+		if e[2] < 55.0:
+			slow += 1
+		if e[1] > 50.0:
+			hitch += 1
+		low.append(e)
+	low.sort_custom(func(a, b): return a[0] < b[0])
+	results.append("SUMMARY walk %s: %d s, reached waypoint %d/%d, mean %.1f fps, %d s with slow-motion physics (<55 steps/s), %d s with a >50 ms hitch, slowest seconds: %s" % [
+		tag, secs.size(), wp, route.size() - 1, fps / maxf(n, 1.0), slow, hitch,
+		", ".join(low.slice(0, 6).map(func(e): return "%s %.0f fps/%.0f ms/%.0f steps" % [e[4], e[0], e[1], e[2]]))])
+
+
+## Diagnostic for the slow-down seen at (-36,-36) in island-walk: walk into the spot, keep pushing, and print
+## what grows over time.
+func _stuck_diag(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	p.stats.health = 1.0e9
+	var start := Vector2(-34, -10)
+	p.global_position = Vector3(start.x, map.height_at(start.x, start.y) + 0.2, start.y)
+	var target := Vector2(-40, -60)
+	Input.action_press("move_forward")
+	var jumping := "--jump" in OS.get_cmdline_user_args()
+	if jumping:
+		Input.action_press("sprint")
+	var stuck_t := 0.0
+	var last := p.global_position
+	var t0 := Time.get_ticks_msec()
+	var f0 := Engine.get_frames_drawn()
+	var shot := false
+	while Time.get_ticks_msec() - t0 < 100000:
+		await get_tree().process_frame
+		var here := Vector2(p.global_position.x, p.global_position.z)
+		var to := target - here
+		p.rotation.y = atan2(-to.x, -to.y)
+		if jumping:
+			p.stats.stamina = 100.0
+			var mv := p.global_position.distance_to(last)
+			last = p.global_position
+			stuck_t = stuck_t + get_process_delta_time() if mv < 0.01 else 0.0
+			if stuck_t > 0.4 and p.is_on_floor():
+				p.velocity.y = p.jump_velocity
+				stuck_t = 0.0
+		if Engine.get_frames_drawn() - f0 >= 1 and (Time.get_ticks_msec() - t0) % 5000 < 20:
+			var near := []
+			for a in get_tree().get_nodes_in_group("animals"):
+				var d: float = (a as Node3D).global_position.distance_to(p.global_position)
+				if d < 40.0:
+					near.append("%s %.0fm st%d" % [a.species.id, d, a.state])
+			for s in get_tree().get_nodes_in_group("soldiers"):
+				var d2: float = (s as Node3D).global_position.distance_to(p.global_position)
+				if not s._sleeping:
+					near.append("soldier %.0fm st%d" % [d2, s.state])
+			var line := "DIAG t=%2ds pos (%.1f,%.1f,%.1f) floor %s vel %.2f | fps %.0f | phys %.1f ms | objects %d, resources %d, nodes %d, orphans %d | phys3d active %d pairs %d islands %d | near: %s" % [
+				(Time.get_ticks_msec() - t0) / 1000, p.global_position.x, p.global_position.y, p.global_position.z, p.is_on_floor(), p.velocity.length(),
+				Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT),
+				Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
+				Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS),
+				Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT), ", ".join(near)]
+			print("[AutoTest] ", line)
+			results.append(line)
+			if not shot and Time.get_ticks_msec() - t0 > 20000:
+				shot = true
+				await _shot("stuck_diag")
+				await _third_person_shot(p, "stuck_diag_3p", 0.1)
+			await get_tree().create_timer(0.05).timeout
+	Input.action_release("move_forward")
+
+
+var _slow_shot := false
+var probe_label := ""
+
+
+func _near_npcs(p: PlayerController) -> String:
+	var near := []
+	for a in get_tree().get_nodes_in_group("animals"):
+		var d: float = (a as Node3D).global_position.distance_to(p.global_position)
+		if d < 60.0 and a.can_process():
+			near.append("%s %.0fm st%d" % [a.species.id, d, a.state])
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		if not s._sleeping and not s.is_dead():
+			near.append("soldier %.0fm st%d" % [(s as Node3D).global_position.distance_to(p.global_position), s.state])
+	return ", ".join(near)
+
+
+## Lists what is solid around a spot (default the island-walk stuck spot) and how costly its shapes are.
+func _collider_at(p: PlayerController) -> void:
+	var world := get_tree().current_scene.get_node("World") as World
+	var at := Vector2(-36, -35)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--at="):
+			var v := a.get_slice("=", 1).split(",")
+			at = Vector2(float(v[0]), float(v[1]))
+	p.global_position = Vector3(at.x, world.map.height_at(at.x, at.y) + 30.0, at.y)
+	for i in 30:
+		await get_tree().physics_frame
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sph := SphereShape3D.new()
+	sph.radius = 4.0
+	q.shape = sph
+	q.transform = Transform3D(Basis.IDENTITY, Vector3(at.x, world.map.height_at(at.x, at.y) + 1.0, at.y))
+	q.collision_mask = 0xFFFFFFFF
+	q.exclude = [p.get_rid()]
+	for hit in p.get_world_3d().direct_space_state.intersect_shape(q, 64):
+		var c: Object = hit.collider
+		var desc := "%s (%s)" % [c.get_class(), (c as Node).get_path() if c is Node else ""]
+		var owner_id: int = c.shape_find_owner(hit.shape) if c is CollisionObject3D else -1
+		var shp: Shape3D = c.shape_owner_get_shape(owner_id, 0) if owner_id >= 0 else null
+		var info := ""
+		if shp is ConcavePolygonShape3D:
+			info = "concave %d tris" % ((shp as ConcavePolygonShape3D).get_faces().size() / 3)
+		elif shp is ConvexPolygonShape3D:
+			info = "convex %d pts" % (shp as ConvexPolygonShape3D).points.size()
+		elif shp is HeightMapShape3D:
+			info = "heightmap %dx%d" % [(shp as HeightMapShape3D).map_width, (shp as HeightMapShape3D).map_depth]
+		elif shp:
+			info = shp.get_class()
+		var line := "COLLIDER at %s: %s shape %d: %s, layer %d" % [at, desc, hit.shape, info, c.collision_layer if c is CollisionObject3D else -1]
+		print("[AutoTest] ", line)
+		results.append(line)
+
+
+## Targeted test of the Rust-Legacy gathering rules: rock-only start, per-hit yield straight into the inventory with
+## one small notice per hit, rock vs hatchet / pickaxe totals, nothing dropped, depleted nodes can't be hit again,
+## cloth bushes (+10 Cloth, picked state, regrowth). Run: --autotest=gather
+func _gather_test(p: PlayerController) -> void:
+	var scene := get_tree().current_scene
+	var world := scene.get_node("World") as World
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var inv := inter.inventory
+	for s in get_tree().get_nodes_in_group("soldiers"):
+		s.debug_freeze = true
+	for a in get_tree().get_nodes_in_group("animals"):
+		a.queue_free()
+	p.stats.health = 1.0e6
+
+	# ---------------- start kit
+	var ids := []
+	for i in inv.size():
+		var sl = inv.get_slot(i)
+		if sl != null:
+			ids.append([i, sl.id, sl.qty])
+	_check(ids.size() == 1 and ids[0][1] == &"rock" and ids[0][2] == 1 and ids[0][0] == 0,
+		"new player starts with only one rock in slot 1 (%s)" % [ids])
+	_check(inter.body.held_item() == &"rock", "the rock is in the hands")
+	_check(PlayerController.RESPAWN_KIT == [[&"rock", 1]], "respawn kit is the same single rock")
+
+	# notices: count HARVEST toasts
+	var notes := []
+	var on_note := func(text: String, _icon: Texture2D, kind: int) -> void:
+		if kind == Game.Note.HARVEST:
+			notes.append(text)
+	Game.notify.connect(on_note)
+
+	# ---------------- tree with the rock
+	var used := {}
+	var tree := _nearest_tree(world, p.global_position, used)
+	used[tree] = true
+	var got := await _harvest(p, inter, tree.rec.pos, tree.rec.pos + Vector3(0, 1.3, 0), tree, &"wood", "rock_tree")
+	var rock_wood: int = inv.count(&"wood")
+	_check(rock_wood >= 50 and rock_wood <= 60 and rock_wood == tree.total_for(&"rock"),
+		"rock fells a tree for %d wood (rule 50-60, node total %d)" % [rock_wood, tree.total_for(&"rock")])
+	_check(got.size() >= 4, "wood came in %d hits: %s" % [got.size(), got])
+	_check(got.all(func(n): return n > 0 and n < 25), "each hit gives a small amount (%s)" % [got])
+	var distinct := {}
+	for n in got:
+		distinct[n] = true
+	_check(distinct.size() >= 2, "per-hit amounts vary (%s)" % [got])
+	_check(notes.size() == got.size() and notes.all(func(t): return t.ends_with(" Wood")),
+		"one '+N Wood' notice per hit, not merged (%d notices for %d hits: %s)" % [notes.size(), got.size(), notes])
+	await _wait(3.0)
+	_check(_pickups_of(&"wood", tree.rec.pos, 25.0).is_empty(), "no wood pieces dropped on the ground")
+	# depleted: the felled tree can't be hit again
+	var before := inv.count(&"wood")
+	_aim_at(p, tree.rec.pos + Vector3(0, 0.6, 0))
+	_click(true); await _wait(1.0); _click(false)
+	await _wait(0.4)
+	_check(inv.count(&"wood") == before and not tree.alive, "a felled tree gives nothing more")
+
+	# ---------------- stone with the rock
+	var dep := _nearest_deposit(world, p.global_position, used)
+	used[dep] = true
+	var c := dep.world_position() + Vector3(0, 0.35, 0)
+	notes.clear()
+	got = await _harvest(p, inter, dep.world_position(), c, dep, &"stone", "rock_stone")
+	var rock_stone: int = inv.count(&"stone")
+	_check(rock_stone >= 30 and rock_stone <= 40 and rock_stone == dep.total_for(&"rock"),
+		"rock breaks a deposit for %d stone (rule 30-40)" % rock_stone)
+	_check(notes.size() == got.size(), "one notice per stone hit (%s)" % [notes])
+	await _wait(1.5)
+	_check(_pickups_of(&"stone", dep.world_position(), 8.0).is_empty(), "no loose stones dropped")
+	_check(not is_instance_valid(dep.body) or dep.body.is_queued_for_deletion() or not dep.alive, "the deposit is gone")
+
+	# ---------------- crafted tools do better
+	inv.add_item(&"stone_hatchet", 1)
+	inv.add_item(&"stone_pickaxe", 1)
+	var tree2 := _nearest_tree(world, p.global_position, used)
+	used[tree2] = true
+	await _tap(KEY_2)
+	await _wait(0.7)
+	var w0 := inv.count(&"wood")
+	got = await _harvest(p, inter, tree2.rec.pos, tree2.rec.pos + Vector3(0, 1.3, 0), tree2, &"wood", "hatchet_tree")
+	var hatchet_wood := inv.count(&"wood") - w0
+	_check(hatchet_wood >= 70 and hatchet_wood <= 80, "hatchet fells a tree for %d wood (rule 70-80)" % hatchet_wood)
+	_check(hatchet_wood > rock_wood and got.size() < 99, "hatchet beats the rock (%d vs %d wood)" % [hatchet_wood, rock_wood])
+	var dep2 := _nearest_deposit(world, p.global_position, used)
+	await _tap(KEY_3)
+	await _wait(0.7)
+	var s0 := inv.count(&"stone")
+	got = await _harvest(p, inter, dep2.world_position(), dep2.world_position() + Vector3(0, 0.35, 0), dep2, &"stone", "pickaxe_stone")
+	var pick_stone := inv.count(&"stone") - s0
+	_check(pick_stone >= 45 and pick_stone <= 50 and pick_stone > rock_stone, "pickaxe breaks a deposit for %d stone (rule ~45-50, rock %d)" % [pick_stone, rock_stone])
+
+	# ---------------- cloth bush
+	var bushes := get_tree().get_nodes_in_group("cloth_bushes")
+	_check(bushes.size() >= 40, "cloth bushes placed round the island (%d)" % bushes.size())
+	var bush: ClothBush = null
+	var bd := 1e9
+	for b in bushes:
+		var d: float = (b as Node3D).global_position.distance_to(p.global_position)
+		if d < bd:
+			bd = d; bush = b
+	await _stand_near(p, bush.global_position, 1.6)
+	_aim_at(p, bush.global_position + Vector3(0, 0.35, 0))
+	await _frames(4)
+	await _shot("gather/cloth_bush_ready")
+	_check(inter.target_interactable == bush, "aiming at a cloth bush shows its prompt (%s)" % bush.interact_prompt())
+	notes.clear()
+	var cl0 := inv.count(&"cloth")
+	await _tap(KEY_E)
+	await _wait(0.4)
+	_check(inv.count(&"cloth") - cl0 == 10, "E gathers 10 cloth into the inventory (%d)" % (inv.count(&"cloth") - cl0))
+	_check(notes == ["+10 Cloth"], "'+10 Cloth' notice (%s)" % [notes])
+	_check(not bush.ready_to_pick and not bush._cotton.any(func(m): return m.visible), "picked bush shows no cotton")
+	await _shot("gather/cloth_bush_picked")
+	await _third_person_shot(p, "gather/cloth_bush_picked_3p", 0.3)
+	await _tap(KEY_E)
+	await _wait(0.3)
+	_check(inv.count(&"cloth") - cl0 == 10, "a picked bush gives nothing more")
+	bush.regrow_left = 0.05
+	await _wait(0.4)
+	_check(bush.ready_to_pick and bush._cotton.all(func(m): return m.visible), "the bush regrows its cotton after its timer")
+	Game.notify.disconnect(on_note)
+
+
+func _nearest_tree(world: World, from: Vector3, used: Dictionary) -> TreeResourceNode:
+	var best: TreeResourceNode = null
+	var bd := 1e9
+	for t in world.resources.trees:
+		var d := Vector2(t.rec.pos.x - from.x, t.rec.pos.z - from.z).length()
+		if t.alive and not used.has(t) and d < bd and d > 4.0 and t.rec.is_pine:
+			bd = d; best = t
+	return best
+
+
+func _nearest_deposit(world: World, from: Vector3, used: Dictionary) -> RockResourceNode:
+	var best: RockResourceNode = null
+	var bd := 1e9
+	for d in world.resources.deposits:
+		var dd := d.world_position().distance_to(from)
+		if d.alive and not used.has(d) and dd < bd:
+			bd = dd; best = d
+	return best
+
+
+## Walk up to a resource node, hold the attack button until it is depleted; returns the per-hit inventory gains.
+func _harvest(p: PlayerController, inter: PlayerInteraction, base: Vector3, aim: Vector3, node: ResourceNode, item: StringName, tag: String) -> Array:
+	await _stand_near(p, base, 1.6 if node is TreeResourceNode else 2.0)
+	_aim_at(p, aim)
+	await _frames(4)
+	var gains := []
+	var last := inter.inventory.count(item)
+	var t := 0.0
+	var shot := false
+	_click(true)
+	while node.alive and t < 30.0:
+		await _wait(0.05)
+		t += 0.05
+		var n := inter.inventory.count(item)
+		if n != last:
+			gains.append(n - last)
+			last = n
+			if gains.size() == 2 and not shot:
+				shot = true
+				await _shot("gather/%s_hit" % tag)
+	_click(false)
+	await _wait(0.3)
+	var n2 := inter.inventory.count(item)
+	if n2 != last:
+		gains.append(n2 - last)
+	print("[AutoTest] %s: %d hits, gains %s, %.1f s" % [tag, gains.size(), gains, t])
+	return gains
+
+
+# ================================================================= exclusion zone, radiation, hazmat suit
+#   godot --path . -- --skip-intro --autotest=exclusion        (placement, loot, radiation, protection, HUD)
+#   godot --path . -- --skip-intro --autotest=hazmat           (suit pieces on the rig, poses, first person)
+#   godot --path . -- --skip-intro --autotest=exclusion-bench  (frame time at / around the zone, road drive)
+
+func _zone_world(lx: float, lz: float, y_off := 0.1) -> Vector3:
+	var world := get_tree().current_scene.get_node("World") as World
+	var x := IslandMap.ZONE.x + lx
+	var z := IslandMap.ZONE.y + lz
+	return Vector3(x, world.map.height_at(x, z) + y_off, z)
+
+
+func _find_hud() -> HUD:
+	var stack: Array[Node] = [get_tree().current_scene]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is HUD:
+			return n
+		stack.append_array(n.get_children())
+	return null
+
+
+func _wear(inter: PlayerInteraction, ids: Array) -> void:
+	for id in ids:
+		var have := false
+		for i in range(Inventory.EQUIP_START, inter.inventory.slots.size()):
+			var sl = inter.inventory.slots[i]
+			if sl and sl.id == id:
+				have = true
+		if have:
+			continue
+		inter.inventory.add_item(id, 1)
+		for i in inter.inventory.storage_size:
+			var sl = inter.inventory.get_slot(i)
+			if sl and sl.id == id:
+				inter.inventory.toggle_equip(i)
+				break
+
+
+func _strip(inter: PlayerInteraction) -> void:
+	for i in range(Inventory.EQUIP_START, inter.inventory.slots.size()):
+		if inter.inventory.slots[i] != null:
+			inter.inventory.slots[i] = null
+	inter.inventory.changed.emit()
+
+
+func _exclusion_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var ez := world.exclusion
+	var rad := world.radiation
+	_strip(inter)
+	# ---- placement / island
+	_check(ez != null and rad != null, "the exclusion zone and the radiation system exist")
+	_check(world.monument != null and world.monument.global_position == Vector3(IslandMap.MONUMENT.x, 0, IslandMap.MONUMENT.y),
+		"the military monument is still where it was")
+	var opp := Vector2(IslandMap.ZONE - Vector2.ZERO).normalized().dot(IslandMap.MONUMENT.normalized())
+	_check(opp < -0.75, "the zone lies across the island from the military station (direction dot %.2f)" % opp)
+	var flat := true
+	for c in [Vector2(-20, -15), Vector2(20, -15), Vector2(-20, 15), Vector2(20, 15), Vector2.ZERO]:
+		flat = flat and absf(map.height_at(IslandMap.ZONE.x + c.x, IslandMap.ZONE.y + c.y) - map.zone_height) < 0.05
+	_check(flat, "the yard is levelled (%.2f m) and above the sea" % map.zone_height)
+	var road_ok := true
+	for q: Vector2 in IslandMap.ZONE_ROAD:
+		road_ok = road_ok and map.road_at(q.x, q.y) > 0.5 and map.height_at(q.x, q.y) > 1.0
+	_check(road_ok, "the road from the camp reaches the zone on dry land")
+	var mid: Vector2 = IslandMap.ZONE_ROAD[4]
+	_check(map.forest_at(-60, 20) >= 0.0 and map.keep_clear(mid.x, mid.y, 3.0) and map.keep_clear(IslandMap.ZONE.x, IslandMap.ZONE.y),
+		"scatter keeps clear of the yard and the new road")
+	_check(ez.crates.size() == 9 and get_tree().get_nodes_in_group("industrial_crate").size() == 9, "9 industrial crates / lockers placed")
+	_check(ez.detail_state == MonumentSite.Detail.READY, "zone detail layer built")
+	# every crate stands on something (ray down hits within 0.3 m)
+	var grounded := 0
+	var space := p.get_world_3d().direct_space_state
+	for c: IndustrialCrate in ez.crates:
+		var q := PhysicsRayQueryParameters3D.create(c.global_position + Vector3.UP * 0.3, c.global_position + Vector3.DOWN * 0.4)
+		q.exclude = [c.get_rid()]
+		if not space.intersect_ray(q).is_empty():
+			grounded += 1
+	_check(grounded == ez.crates.size(), "every crate rests on a floor / ground (%d/%d)" % [grounded, ez.crates.size()])
+
+	# ---- loot: 3000 rolls per table, nothing military-grade
+	var forbidden := [&"m4", &"ak47", &"rifle_ammo", &"kevlar_vest", &"military_helmet", &"military_jacket", &"camo_pants",
+		&"combat_gloves", &"combat_boots", &"revolver", &"shotgun", &"large_medkit"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var seen := {}
+	var bad := 0
+	var locker_ok := true
+	var gp := 0
+	var suits := [0, 0]
+	for kind in [IndustrialLoot.Kind.SUPPLY, IndustrialLoot.Kind.LOCKER]:
+		for elite in [false, true]:
+			for i in 3000:
+				var r := IndustrialLoot.roll(kind, elite, rng)
+				var pieces := 0
+				for e in r:
+					seen[e[0]] = true
+					if e[0] in forbidden or Items.get_item(e[0]) == null:
+						bad += 1
+					if String(e[0]).begins_with("hazmat_"):
+						pieces += 1
+						if e[0] != &"hazmat_suit":
+							bad += 1
+					if e[0] == &"gunpowder" and kind == IndustrialLoot.Kind.SUPPLY and not elite:
+						gp += 1
+				if pieces > 1 or (kind == IndustrialLoot.Kind.SUPPLY and pieces > 0) or (kind == IndustrialLoot.Kind.LOCKER and elite and pieces != 1):
+					locker_ok = false
+				if kind == IndustrialLoot.Kind.LOCKER:
+					suits[int(elite)] += pieces
+	_check(bad == 0, "no guns, rifle ammo, military armour or unknown items in 12000 rolls")
+	_check(locker_ok and absf(suits[0] / 3000.0 - IndustrialLoot.SUIT_CHANCE) < 0.04,
+		"the complete hazmat suit: always in the elite locker, %.0f%% of the other lockers, never in supply crates" % (suits[0] / 30.0))
+	_check(seen.has(&"gunpowder") and seen.has(&"metal") and seen.has(&"metal_pipe") and seen.has(&"gun_spring") and seen.has(&"weapon_parts"),
+		"supply crates yield gunpowder, metal fragments, pipes, springs and (rarely) weapon parts")
+	results.append("INFO  standard supply crate: gunpowder in %.0f%% of fills" % (gp / 30.0))
+	var filled := 0
+	for c: IndustrialCrate in ez.crates:
+		if not c.is_empty():
+			filled += 1
+	_check(filled == ez.crates.size(), "the server filled every crate at start")
+	var craft := p.get_node("Crafting") as CraftingQueue
+	_check(craft.recipe_for(&"revolver") != null and craft.recipe_for(&"pistol_ammo") != null and craft.recipe_for(&"revolver").cost.has(&"gun_spring"),
+		"zone materials craft into the revolver / ammunition (existing crafting)")
+	_check(craft.recipe_for(&"m4") == null and craft.recipe_for(&"ak47") == null, "no recipe for the military rifles")
+
+	# open a crate through the normal interaction
+	var safe_crate: IndustrialCrate = ez.crates[4]
+	await _stand_near(p, safe_crate.global_position, 1.4)
+	_aim_at(p, safe_crate.global_position + Vector3.UP * 0.3)
+	await _frames(5)
+	await _tap(KEY_E)
+	await _frames(3)
+	_check(Game.container == safe_crate, "an industrial crate opens with E (normal loot UI)")
+	await _shot("ez_crate_open")
+	Game.set_state(Game.State.PLAYING)
+	await _frames(3)
+
+	# ---- radiation field
+	var at := func(lx: float, lz: float) -> float: return rad.rate_at(Vector3(IslandMap.ZONE.x + lx, 0, IslandMap.ZONE.y + lz))
+	_check(is_equal_approx(at.call(-11.0, -7.0), 5.0) and is_equal_approx(at.call(-3.0, 11.0), 5.0), "hall and waste basin are hot (5 rad/s)")
+	_check(at.call(20.0, 4.0) == 0.0 and at.call(13.0, -10.0) == 0.0 and at.call(8.0, 15.0) == 0.0,
+		"gate, decontamination block and container are free of radiation")
+	_check(rad.rate_at(Vector3(IslandMap.MONUMENT.x, 0, IslandMap.MONUMENT.y)) == 0.0 and rad.rate_at(Vector3(IslandMap.SPAWN.x, 0, IslandMap.SPAWN.y)) == 0.0,
+		"no radiation at the military station or the camp")
+	var hit := 0
+	var tot := 0
+	for gx in range(-21, 22):
+		for gz in range(-16, 17):
+			tot += 1
+			if at.call(gx, gz) > 0.0:
+				hit += 1
+	_check(hit < tot * 0.5, "radiation covers only part of the yard (%d%%)" % int(100.0 * hit / tot))
+
+	# ---- dose model (pure server step; same code the live tick runs)
+	var st := p.stats
+	var sim := func(raw: float, prot: float, secs: float) -> void:
+		for i in int(secs / Radiation.TICK):
+			Radiation.step(st, raw, prot, Radiation.TICK)
+	st.health = 100.0
+	st.radiation = 0.0
+	sim.call(5.0, 0.0, 5.0)
+	_check(st.health == 100.0 and st.radiation > 20.0, "5 s unprotected in the hottest spot: exposure %.0f, no damage yet" % st.radiation)
+	var t_dead := 5.0
+	var worst_step := 0.0
+	while st.health > 0.0 and t_dead < 600.0:
+		var h0 := st.health
+		Radiation.step(st, 5.0, 0.0, Radiation.TICK)
+		worst_step = maxf(worst_step, h0 - st.health)
+		t_dead += Radiation.TICK
+	_check(t_dead > 60.0, "standing unprotected in the hottest spot takes %.0f s to kill (never instant)" % t_dead)
+	_check(worst_step <= Radiation.MAX_DAMAGE * Radiation.TICK + 0.001, "radiation damage is gradual (max %.2f hp per tick)" % worst_step)
+	_check(st.dead and RespawnSystem.describe_cause(st.death_cause) == "Died of radiation poisoning", "death cause reads 'Died of radiation poisoning'")
+	st.revive(100.0)
+	_check(st.radiation == 0.0, "respawn clears the exposure")
+	# protection
+	_wear(inter, [&"military_helmet", &"jacket", &"camo_pants"])
+	var other := Radiation.protection(inter.inventory.equipped())
+	_wear(inter, [&"hazmat_suit"])
+	var full := Radiation.protection(inter.inventory.equipped())
+	var worn := inter.inventory.equipped()
+	_check(other == 0.0 and absf(full - 0.95) < 0.001, "protection: ordinary clothes 0%%, the one-piece hazmat suit %d%%" % int(full * 100))
+	_check(worn.size() == 1 and worn[0] == &"hazmat_suit" and inter.inventory.count(&"jacket") == 1,
+		"putting the suit on moves the other worn clothes to the backpack (worn: %s)" % str(worn))
+	var hb := -1
+	for i in inter.inventory.storage_size:
+		var sl = inter.inventory.get_slot(i)
+		if sl and sl.id == &"military_helmet":
+			hb = i
+	inter.inventory.toggle_equip(hb)
+	_check(inter.inventory.equipped() == [&"military_helmet"] and inter.inventory.count(&"hazmat_suit") == 1,
+		"putting anything else on takes the suit off first: never worn together (worn: %s)" % str(inter.inventory.equipped()))
+	_strip(inter)
+	_wear(inter, [&"hazmat_suit"])
+	var partial := 0.0
+	st.health = 100.0
+	sim.call(5.0, full, 60.0)
+	_check(st.radiation < Radiation.THRESHOLD and st.health == 100.0, "full suit: a minute in the hottest spot stays below the sickness threshold (%.0f)" % st.radiation)
+	st.radiation = 0.0
+	sim.call(5.0, partial, 30.0)
+	var partial_dose := st.radiation
+	_check(partial_dose > Radiation.THRESHOLD, "without the suit: 30 s in the hottest spot reaches %.0f" % partial_dose)
+	sim.call(0.0, partial, 20.0)
+	_check(st.radiation < partial_dose - 25.0, "exposure decays after leaving (%.0f -> %.0f in 20 s)" % [partial_dose, st.radiation])
+	st.radiation = 0.0
+	st.health = 100.0
+
+	# ---- live: the server tick measures the real player position and the worn suit
+	_strip(inter)
+	p.global_position = _zone_world(-11.4, -6.0)
+	p.velocity = Vector3.ZERO
+	await _wait(2.0)
+	_check(st.in_rad_zone and st.radiation > 3.0 and is_equal_approx(st.rad_rate, 5.0), "live: entering the hall starts exposure (%.1f, +%.1f/s)" % [st.radiation, st.rad_rate])
+	var hud := _find_hud()
+	_check(hud != null and hud._rad.visible, "the HUD shows the radiation indicator")
+	await _shot("ez_hud_hall")
+	st.rad_protection = 0.95                   # a client claiming protection it does not wear changes nothing
+	var t0 := rad.ticks
+	var waited := 0.0
+	while rad.ticks < t0 + 2 and waited < 5.0:
+		await _wait(0.1)
+		waited += 0.1
+	results.append("INFO  spoof check after %d server ticks (%.1f s)" % [rad.ticks - t0, waited])
+	_check(is_equal_approx(st.rad_rate, 5.0) and st.rad_protection == 0.0, "protection comes from the server's view of the worn items, not from the client (rate %.2f, prot %.2f, pos %s)" % [st.rad_rate, st.rad_protection, str((p.global_position - Vector3(IslandMap.ZONE.x, 0, IslandMap.ZONE.y)).snapped(Vector3.ONE * 0.1))])
+	_wear(inter, [&"hazmat_suit"])
+	await _wait(0.6)
+	_check(absf(st.rad_rate - 0.25) < 0.01, "live: the suit cuts the hall to +%.2f/s" % st.rad_rate)
+	var idx := -1
+	for i in range(Inventory.EQUIP_START, inter.inventory.slots.size()):
+		var sl = inter.inventory.slots[i]
+		if sl and sl.id == &"hazmat_suit":
+			idx = i
+	inter.inventory.toggle_equip(idx)
+	await _wait(0.6)
+	_check(is_equal_approx(st.rad_rate, 5.0), "live: taking the suit off removes all protection (+%.2f/s)" % st.rad_rate)
+	_strip(inter)
+	p.global_position = _zone_world(19.0, 4.0)
+	st.radiation = 40.0
+	await _wait(2.0)
+	_check(not st.in_rad_zone and st.radiation < 40.0, "live: at the gate the dose falls (%.1f)" % st.radiation)
+	await _shot("ez_hud_fading")
+	st.radiation = 0.0
+
+	# ---- screenshots: approach, yard, hall, basin, decon block, map
+	var views := [["ez_approach", Vector2(52, 6), Vector2(-3, -3), 5.0], ["ez_yard_gate", Vector2(19, 4), Vector2(-8, -2), 1.7],
+		["ez_hall_inside", Vector2(-4, -3.5), Vector2(-12, -9), 1.7], ["ez_basin", Vector2(4, 6), Vector2(-4, 12), 1.7],
+		["ez_decon", Vector2(13, -2), Vector2(13, -10), 1.7], ["ez_stack", Vector2(-6, 14), Vector2(-17, 9), 1.7]]
+	for v in views:
+		var from := _zone_world(v[1].x, v[1].y, 0.1)
+		p.global_position = from
+		p.velocity = Vector3.ZERO
+		await _wait(0.6)
+		_aim_at(p, _zone_world(v[2].x, v[2].y, v[3]))
+		await _wait(1.2)
+		await _shot(v[0])
+	st.radiation = 0.0
+	p.global_position = _zone_world(19.0, 4.0)
+	await _wait(0.5)
+	Game.set_state(Game.State.MAP)
+	await _wait(0.8)
+	await _shot("ez_map")
+	Game.set_state(Game.State.PLAYING)
+
+
+func _hazmat_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	var world := get_tree().current_scene.get_node("World") as World
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var body := p.get_node("Body") as PlayerBody
+	_strip(inter)
+	var suit := [&"hazmat_suit"]
+	var sd := Items.get_item(&"hazmat_suit")
+	_check(sd != null and sd.icon != null and sd.full_body and Items.get_item(&"hazmat_hood") == null and Items.get_item(&"hazmat_jacket") == null,
+		"ONE hazmat suit item (with icon); no separate hood / jacket / trousers / gloves / boots items")
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch)
+	inter.select_slot(5)
+	await _wait(0.5)
+	_wear(inter, suit)
+	await _wait(0.4)
+	_check(inter.inventory.equipped() == [&"hazmat_suit"], "the suit is worn as one item")
+	var suit_meshes := 0
+	for mi: MeshInstance3D in body.shadow_skel.find_children("Outfit_hazmat*", "MeshInstance3D", true, false):
+		if mi.visible:
+			suit_meshes += 1
+	_check(suit_meshes == 1, "and drawn as one mesh (%d hazmat meshes visible)" % suit_meshes)
+	var ok := true
+	for id in suit:
+		var mi := body.shadow_skel.get_node_or_null(NodePath(Items.get_item(id).outfit_mesh)) as MeshInstance3D
+		ok = ok and mi != null and mi.visible and mi.skin != null and mi.skeleton == NodePath("..")
+	_check(ok, "the suit is skinned to the survivor's live skeleton")
+	var arms := body.viewmodel.skel
+	var fp := arms.get_node_or_null(NodePath(Outfit.HAZ_SUIT)) as MeshInstance3D
+	_check(fp != null and fp.visible and ((fp.get_surface_override_material(0) as ShaderMaterial).get_shader_parameter("arm_only")),
+		"first-person arms draw only the suit's sleeves and gloves")
+	var regions := -1
+	var hair_hidden := true
+	for mi: MeshInstance3D in body.shadow_skel.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_meta("is_body", false):
+			var m := mi.get_surface_override_material(0) as ShaderMaterial
+			regions = m.get_shader_parameter("hide_regions")
+		else:
+			var nm := String(mi.name).to_lower()
+			for h in Outfit.UNDER_HOOD:
+				if nm.contains(h) and mi.visible:
+					hair_hidden = false
+	_check(regions == 7, "head, neck and hand skin are hidden under the suit's hood and gloves (hide_regions %d)" % regions)
+	_check(hair_hidden, "hair, brows and eyes are hidden under the hood")
+	var visor := false
+	var hood := body.shadow_skel.get_node(NodePath(Outfit.HAZ_SUIT)) as MeshInstance3D
+	for si in hood.mesh.get_surface_count():
+		var m := hood.get_surface_override_material(si)
+		if m is StandardMaterial3D and (m as StandardMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+			visor = true
+	_check(visor, "the visor is transparent glass")
+	# poses: idle / walk / run / crouch / jump / aim, front and back
+	await _third_person_shot(p, "hz_idle")
+	if "--hz-debug" in OS.get_cmdline_user_args():
+		for mi: MeshInstance3D in body.shadow_skel.find_children("*", "MeshInstance3D", true, false):
+			if not String(mi.name).begins_with("Outfit_hazmat"):
+				mi.visible = false
+		await _third_person_shot(p, "hz_idle_suit_only")
+		Outfit.apply(body.shadow_root, inter.inventory.equipped())
+	var back := func(nm: String) -> void:
+		p.rotation.y += PI
+		await _third_person_shot(p, nm)
+		p.rotation.y -= PI
+	await back.call("hz_idle_back")
+	Input.action_press("move_forward")
+	await _wait(0.7)
+	await _third_person_shot(p, "hz_walk", 0.05)
+	Input.action_press("sprint")
+	await _wait(0.6)
+	await _third_person_shot(p, "hz_run", 0.05)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _wait(0.5)
+	Input.action_press("crouch")
+	await _wait(0.5)
+	_check(p.is_crouching, "the suited survivor crouches")
+	await _third_person_shot(p, "hz_crouch")
+	await back.call("hz_crouch_back")
+	Input.action_release("crouch")
+	await _wait(0.5)
+	Input.action_press("jump")
+	await _wait(0.18)
+	Input.action_release("jump")
+	await _third_person_shot(p, "hz_jump", 0.05)
+	await _wait(1.0)
+	inter.inventory.add_item(&"revolver", 1, {"ammo": 6})
+	for i in Inventory.HOTBAR_SIZE:
+		var sl = inter.inventory.get_slot(i)
+		if sl and sl.id == &"revolver":
+			inter.select_slot(i)
+	await _wait(0.8)
+	Input.action_press("aim")
+	await _wait(0.5)
+	await _third_person_shot(p, "hz_aim")
+	await back.call("hz_aim_back")
+	await _shot("hz_fp_aim")
+	Input.action_release("aim")
+	await _wait(0.4)
+	await _shot("hz_fp_revolver")
+	inter.select_slot(5)
+	await _wait(0.6)
+	p.head.look(0.0, -0.6 - p.head.pitch)
+	await _wait(0.4)
+	await _shot("hz_fp_hands")
+	# taking the suit off restores the bare survivor
+	_strip(inter)
+	await _wait(0.4)
+	var off := true
+	for id in suit:
+		var mi := body.shadow_skel.get_node_or_null(NodePath(Items.get_item(id).outfit_mesh)) as MeshInstance3D
+		off = off and (mi == null or not mi.visible)
+	_check(off, "removing the suit hides it completely")
+	_check(Radiation.protection(inter.inventory.equipped()) == 0.0, "and removes the protection")
+
+
+## The user's heavy jacket (replaces the old green jacket model, black) and the cheap craftable balaclava.
+## Run with:  godot --path . -- --skip-intro --autotest=street-clothing --capture-dir=res://review/street_clothing/game
+func _street_clothing_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	var world := get_tree().current_scene.get_node("World") as World
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var body := p.get_node("Body") as PlayerBody
+	_strip(inter)
+	var jk := Items.get_item(&"jacket")
+	var mj := Items.get_item(&"military_jacket")
+	var bc := Items.get_item(&"balaclava")
+	_check(jk.outfit_mesh == Outfit.HEAVY_JACKET and mj.outfit_mesh == Outfit.HEAVY_JACKET and jk.display_name == "Black Jacket" and bc.display_name == "Face Mask",
+		"both jacket items wear the new heavy jacket (the old green Outfit_jacket model is no longer used)")
+	_check(mj.outfit_tint == Color(1, 1, 1), "no green recolour on the jacket")
+	_check(bc != null and bc.equip_slot == ItemData.Slot.HEAD and bc.icon != null and jk.icon != null, "balaclava: a head item with an icon")
+	_check(Items.get_item(&"cloth_facewrap") != null, "the old cloth hood is kept")
+	var rec: Recipe = null
+	for r: Recipe in Recipe.all():
+		if r.output == &"balaclava":
+			rec = r
+	_check(rec != null and rec.cost.size() == 1 and int(rec.cost.get(&"cloth", 0)) <= 3, "balaclava is a cheap cloth recipe (%s)" % (str(rec.cost) if rec else "none"))
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch)
+	inter.select_slot(5)
+	await _wait(0.5)
+	_wear(inter, [&"jacket", &"balaclava"])
+	await _wait(0.4)
+	var ok := true
+	for id in [&"jacket", &"balaclava"]:
+		var mi := body.shadow_skel.get_node_or_null(NodePath(Items.get_item(id).outfit_mesh)) as MeshInstance3D
+		ok = ok and mi != null and mi.visible and mi.skin != null and mi.skeleton == NodePath("..")
+	_check(ok, "jacket and balaclava are skinned to the survivor's live skeleton")
+	var old := body.shadow_skel.get_node_or_null("Outfit_jacket") as MeshInstance3D
+	_check(old == null or not old.visible, "the old green jacket is not drawn")
+	var regions := -1
+	var brows := false
+	for mi: MeshInstance3D in body.shadow_skel.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_meta("is_body", false):
+			regions = (mi.get_surface_override_material(0) as ShaderMaterial).get_shader_parameter("hide_regions")
+		elif String(mi.name).to_lower().contains("eyebrow"):
+			brows = mi.visible
+	_check(regions == Outfit.REGION_ARMS, "only the arm skin under the sleeves is hidden: the chest shows through the open front (hide_regions %d)" % regions)
+	_check(brows, "eyes and brows stay visible through the balaclava's eye holes")
+	var arms := body.viewmodel.skel
+	_check(arms.has_node(NodePath(Outfit.HEAVY_JACKET)) and not arms.has_node(NodePath(Outfit.BALACLAVA)),
+		"first-person arms wear the sleeves; the balaclava stays off the camera")
+	var fp_regions := -1
+	for mi: MeshInstance3D in arms.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_meta("is_body", false):
+			fp_regions = (mi.get_surface_override_material(0) as ShaderMaterial).get_shader_parameter("hide_regions")
+	_check(fp_regions == 0, "first person keeps the arm inside the sleeve (no hollow sleeve at the view cut; hide_regions %d)" % fp_regions)
+	var back := func(nm: String) -> void:
+		p.rotation.y += PI
+		await _third_person_shot(p, nm)
+		p.rotation.y -= PI
+	await _third_person_shot(p, "sc_idle")
+	await back.call("sc_idle_back")
+	Input.action_press("move_forward")
+	await _wait(0.7)
+	await _third_person_shot(p, "sc_walk", 0.05)
+	Input.action_press("sprint")
+	await _wait(0.6)
+	await _third_person_shot(p, "sc_run", 0.05)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _wait(0.5)
+	Input.action_press("crouch")
+	await _wait(0.5)
+	await _third_person_shot(p, "sc_crouch")
+	await back.call("sc_crouch_back")
+	Input.action_release("crouch")
+	await _wait(0.5)
+	Input.action_press("jump")
+	await _wait(0.18)
+	Input.action_release("jump")
+	await _third_person_shot(p, "sc_jump", 0.05)
+	await _wait(1.0)
+	inter.inventory.add_item(&"revolver", 1, {"ammo": 6})
+	for i in Inventory.HOTBAR_SIZE:
+		var sl = inter.inventory.get_slot(i)
+		if sl and sl.id == &"revolver":
+			inter.select_slot(i)
+	await _wait(0.8)
+	Input.action_press("aim")
+	await _wait(0.5)
+	await _third_person_shot(p, "sc_aim")
+	await back.call("sc_aim_back")
+	await _shot("sc_fp_aim")
+	Input.action_release("aim")
+	await _wait(0.4)
+	await _shot("sc_fp_revolver")
+	inter.inventory.add_item(&"bow", 1)
+	inter.inventory.add_item(&"arrow", 10)
+	for i in Inventory.HOTBAR_SIZE:
+		var sl = inter.inventory.get_slot(i)
+		if sl and sl.id == &"bow":
+			inter.select_slot(i)
+	await _wait(1.0)
+	await _shot("sc_fp_bow")
+	body.viewmodel.draw_want = true
+	await _wait(1.0)
+	await _shot("sc_fp_bow_drawn")
+	body.viewmodel.draw_want = false
+	await _wait(0.4)
+	# kevlar vest worn under the open jacket, a shirt under it, the old cloth hood instead of the balaclava
+	_wear(inter, [&"kevlar_vest"])
+	await _wait(0.4)
+	await _third_person_shot(p, "sc_vest_under_jacket")
+	_strip(inter)
+	_wear(inter, [&"canvas_shirt", &"jacket", &"cloth_facewrap"])
+	await _wait(0.4)
+	await _third_person_shot(p, "sc_shirt_jacket_hood")
+	_strip(inter)
+	_wear(inter, [&"balaclava"])
+	await _wait(0.4)
+	await _third_person_shot(p, "sc_balaclava_only")
+	_strip(inter)
+	await _wait(0.4)
+	var off := true
+	for id in [&"jacket", &"balaclava"]:
+		var mi := body.shadow_skel.get_node_or_null(NodePath(Items.get_item(id).outfit_mesh)) as MeshInstance3D
+		off = off and (mi == null or not mi.visible)
+	_check(off, "taking them off hides both pieces")
+
+
+func _exclusion_bench(p: PlayerController) -> void:
+	if DisplayServer.get_name() == "headless":
+		_check(false, "the benchmark requires a rendered window")
+		return
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	var world := get_tree().current_scene.get_node("World") as World
+	var map := world.map
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	p.stats.health = 100000.0
+	results.append("INFO  look %s, quality %s" % [Graphics.look, Graphics.quality])
+	var Z := IslandMap.ZONE
+	var spots := [
+		["camp", IslandMap.SPAWN + Vector2(-8, 2), PI / 2.0, -0.03],
+		["zone-approach", Z + Vector2(45, 6), -PI / 2.0 + 0.1, -0.04],
+		["zone-gate", Z + Vector2(19, 4), PI / 2.0 - 0.15, -0.04],
+		["zone-yard", Z + Vector2(4, 4), PI / 2.0 + 0.3, -0.03],
+		["zone-hall", Z + Vector2(-4, -3.5), 1.0, -0.05],
+		["zone-far", Z + Vector2(150, 18), PI / 2.0, 0.0],
+		["military-yard", IslandMap.MONUMENT + Vector2(2.0, 0.5), -PI / 2.0, -0.04],
+	]
+	for spot in spots:
+		var at: Vector2 = spot[1]
+		_hold = func() -> void: _bench_place(p, map, at, spot[2], spot[3])
+		_hold.call()
+		for i in 150:
+			await get_tree().process_frame
+			_hold.call()
+		p.stats.radiation = 0.0
+		await _shot("ezb_%s" % spot[0])
+		await _stream_sample(vp, spot[0], world, 3.0)
+		_hold = Callable()
+	results.append("INFO  zone detail %s, loads %d, unloads %d, sync builds %d" % [MonumentSite.Detail.keys()[world.exclusion.detail_state],
+		world.exclusion.detail_loads, world.exclusion.detail_unloads, world.exclusion.detail_sync_builds])
+	# walk-speed... no: car-speed drive along the new road, camp -> zone -> camp (streams the zone in and out)
+	var path: Array[Vector2] = [IslandMap.SPAWN + Vector2(-8, 2)]
+	var rr: Array = IslandMap.ZONE_ROAD.duplicate()
+	rr.reverse()
+	for q in rr:
+		path.append(q)
+	path.append(Z)
+	path.append(Z + Vector2(200, 30))
+	await _stream_drive(p, map, vp, world, path, 12.0)
+	await _stream_drive(p, map, vp, world, path, 12.0)

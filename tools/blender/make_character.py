@@ -258,22 +258,65 @@ shorts = duplicate(body, "Outfit_shorts")
 for ca in list(shorts.data.color_attributes):
     shorts.data.color_attributes.remove(ca)
 bm = bmesh.new(); bm.from_mesh(shorts.data)
-TOP, BOTTOM, HALF_W = 1.0, 0.76, 0.235
+# Loose knee-length linen boxers (not skin-tight briefs): the front of the crotch is smoothed flat so no body
+# shape shows through, and the fabric stands off the body, more toward the hems.
+TOP, BOTTOM, HALF_W = 1.055, 0.60, 0.30
 
 
 def in_shorts(p):
     # slightly higher cut at the back, legs cut a bit higher on the outside
-    top = TOP + (0.01 if p.y > 0 else 0.0)
-    bottom = BOTTOM + abs(p.x) * 0.12
+    top = TOP + 0.01 * max(0.0, min(1.0, p.y / 0.12 + 0.5))
+    bottom = BOTTOM + abs(p.x) * 0.05
     return bottom < p.z < top and abs(p.x) < HALF_W
 
 
 bmesh.ops.delete(bm, geom=[f for f in bm.faces if not all(in_shorts(v.co) for v in f.verts)], context='FACES')
 bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
 bm.normal_update()
+CROTCH_Z = (0.78, 1.0)
+
+
+def crotch_weight(p):
+    """1 over the groin (front and between the legs), fading out toward the hips and thighs."""
+    wx = max(0.0, 1.0 - abs(p.x) / 0.12)
+    wz = max(0.0, 1.0 - max(CROTCH_Z[0] - p.z, p.z - CROTCH_Z[1], 0.0) / 0.05)
+    wy = 1.0 if p.y < 0.02 else max(0.0, 1.0 - (p.y - 0.02) / 0.06)
+    return min(1.0, wx * 1.6) * wz * wy
+
+
+boundary = {v for v in bm.verts if v.is_boundary}
+# even out the saw-tooth edges the face cut leaves at the waist and the leg hems (move along the hem only)
+ring = {v: [e.other_vert(v) for e in v.link_edges if e.is_boundary] for v in boundary}
+for _ in range(12):
+    upd = {v: (ns[0].co + ns[1].co) * 0.5 for v, ns in ring.items() if len(ns) == 2}
+    for v, co in upd.items():
+        v.co = v.co.lerp(co, 0.5)
+weights = {v: crotch_weight(v.co) for v in bm.verts}
+# 1. iron out the groin: heavy Laplacian smoothing, weighted, hems fixed
+for _ in range(60):
+    new = {}
+    for v, w in weights.items():
+        if w <= 0.0 or v in boundary:
+            continue
+        avg = sum((e.other_vert(v).co for e in v.link_edges), v.co * 0.0) / len(v.link_edges)
+        new[v] = v.co.lerp(avg, 0.6 * w)
+    for v, co in new.items():
+        v.co = co
+bm.normal_update()
+# 2. stand the fabric off the body: 1.2 cm at the waist, 2.6 cm at the leg hems, plus extra drape over the groin
 for v in bm.verts:
-    v.co += v.normal * 0.0065
+    leg = max(0.0, min(1.0, (0.86 - v.co.z) / 0.24))
+    off = 0.012 + 0.014 * leg + 0.018 * weights[v]
+    v.co += v.normal * off
+bm.normal_update()
+for _ in range(3):   # relax the offset surface (no pinched folds)
+    for v in bm.verts:
+        if v in boundary:
+            continue
+        avg = sum((e.other_vert(v).co for e in v.link_edges), v.co * 0.0) / len(v.link_edges)
+        v.co = v.co.lerp(avg, 0.35)
 bm.to_mesh(shorts.data); bm.free()
+
 for p in shorts.data.polygons:
     p.use_smooth = True
 # own UVs + linen material (tinted in the game)
@@ -575,6 +618,16 @@ mask_under(bpy.data.objects["Outfit_shirt"], vest, 0.09)
 HANDS = {g.name for g in body.vertex_groups if g.name.startswith(("hand_", "thumb_", "index_", "middle_", "ring_", "pinky_"))}
 grow_piece("Outfit_gloves", lambda v: dominant_group(v, HANDS), 0.0045, 0.0,
            gear_material("Outfit_gloves", "brown_leather", (0.28, 0.25, 0.22)), 0.12, 3, rim=(3, 0.006))  # cuff
+
+# The skin under the shorts is never seen (the shorts are worn unless trousers cover them, and trousers mask the
+# skin themselves): delete it so nothing of the body can poke through the loose fabric when the legs move.
+bm = bmesh.new(); bm.from_mesh(body.data)
+inner = [f for f in bm.faces if all(
+    (BOTTOM + 0.05 + abs(v.co.x) * 0.08) < v.co.z < TOP - 0.035 and abs(v.co.x) < HALF_W for v in f.verts)]
+bmesh.ops.delete(bm, geom=inner, context='FACES_ONLY')
+bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+bm.to_mesh(body.data); bm.free()
+print("BODY under shorts removed", len(inner), "faces")
 
 # ---- skin texture set (bald scalp, warm grade, stubble, AO, roughness, normal) ------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
