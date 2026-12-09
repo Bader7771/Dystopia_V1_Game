@@ -17,6 +17,7 @@ const BINDINGS := {
 	"screenshot": [KEY_F12],
 	"reload": [KEY_R],
 	"inspect": [KEY_F],
+	"building_plan": [KEY_H],
 	"map": [KEY_M],
 }
 

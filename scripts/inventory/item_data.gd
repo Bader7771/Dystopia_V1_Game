@@ -4,10 +4,10 @@ extends Resource
 
 enum Category { RESOURCE, TOOL, LIGHT, CLOTHING, CONSUMABLE, WEAPON, AMMO }
 ## Equipment slots. Shirts and jackets share the TORSO slot (one top at a time); CHEST is worn armour.
-enum Slot { NONE = -1, HEAD = 0, CHEST = 1, TORSO = 2, HANDS = 3, LEGS = 4, FEET = 5 }
+enum Slot { NONE = -1, HEAD = 0, CHEST = 1, TORSO = 2, HANDS = 3, LEGS = 4, FEET = 5, FACE = 6 }
 
-const SLOT_NAMES := ["HEAD", "CHEST", "TORSO", "HANDS", "LEGS", "FEET"]
-const SLOT_LABELS := ["Head", "Chest armour", "Jacket / shirt", "Gloves", "Pants", "Boots"]
+const SLOT_NAMES := ["HEAD", "CHEST", "TORSO", "HANDS", "LEGS", "FEET", "FACE"]
+const SLOT_LABELS := ["Head", "Chest armour", "Jacket / shirt", "Gloves", "Legs", "Boots", "Face protection"]
 
 @export var id: StringName
 @export var display_name: String

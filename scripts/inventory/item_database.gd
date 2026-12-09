@@ -5,8 +5,7 @@ const C := ItemData.Category
 const S := ItemData.Slot
 ## Military clothing reuses the survivor's outfit meshes, recoloured (olive, black...).
 const OUTFIT_TINTS := {
-	&"military_helmet": Color(0.42, 0.46, 0.3), &"kevlar_vest": Color(0.3, 0.33, 0.25),
-	&"military_jacket": Color(1, 1, 1), &"camo_pants": Color(0.5, 0.52, 0.36),
+	&"military_jacket": Color(1, 1, 1),
 	&"combat_gloves": Color(0.2, 0.2, 0.2), &"combat_boots": Color(0.22, 0.2, 0.18),
 }
 
@@ -14,6 +13,15 @@ var _items: Dictionary = {}
 
 
 func _enter_tree() -> void:
+	var lock := _add(BuildingData.LOCK, "Door Lock", "A handmade iron lock. Select it in the hotbar and press E on your closed wooden door to install it. Aim at the lock and press E to lock or unlock the door.", 5, C.TOOL)
+	lock.held_model = BuildingData.model(BuildingData.LOCK)
+	var satchel := _add(BuildingData.SATCHEL, "Satchel Charge", "A salvaged demolition charge for breaching timber bases. Select it in the hotbar, aim at a structure, and left-click to attach it and light the fuse.", 5, C.TOOL)
+	satchel.pickup_model = satchel.held_model
+	satchel.placeable = true
+	var pack := _add(SmokingSession.PACK, "Cigarette Packet",
+		"Select in the hotbar and left-click to take one cigarette. Left-click again to light it.", 5, C.TOOL)
+	pack.pickup_model = pack.held_model
+	_add(SmokingSession.CIGARETTE, "Cigarette", "Taken from a cigarette packet.", 1, C.TOOL)
 	_add(&"wood", "Wood", "Chopped timber. Used for building, fuel and crafting.", 1000, C.RESOURCE)
 	_add(&"stone", "Stone", "Raw stone, broken from rock deposits with a pickaxe.", 1000, C.RESOURCE)
 	_add(&"metal", "Metal Fragments", "Smelted metal pieces. Used for better tools and building parts.", 1000, C.RESOURCE)
@@ -24,7 +32,7 @@ func _enter_tree() -> void:
 	_add(&"rock", "Rock", "A fist-sized rock. Bash trees for wood and stone deposits for stone - slower than a real hatchet or pickaxe.", 1, C.TOOL)
 
 	_clothing(&"cloth_facewrap", "Cloth Hood", "A cloth hood with an eye slit and a striped bandana over the nose and mouth.", S.HEAD, "Outfit_facewrap", 2, 0.02)
-	_clothing(&"balaclava", "Face Mask", "A knitted olive face mask with eye and mouth holes. Cheap to make from a little cloth.", S.HEAD, "Outfit_balaclava", 2, 0.01)
+	_clothing(&"balaclava", "Knitted Balaclava", "A knitted olive face mask with eye and mouth holes. Cheap to make from a little cloth.", S.HEAD, "Outfit_balaclava", 2, 0.01)
 	_clothing(&"canvas_shirt", "Cloth Shirt", "A faded khaki short-sleeved shirt, belted at the waist.", S.TORSO, "Outfit_canvas_shirt", 3, 0.01)
 	_clothing(&"canvas_pants", "Cloth Pants", "Baggy khaki trousers rolled up to the calf.", S.LEGS, "Outfit_canvas_pants", 4, 0.02)
 	_clothing(&"canvas_boots", "Cloth Boots", "Sacking wrapped around the feet and tied at the ankle.", S.FEET, "Outfit_canvas_boots", 3, 0.02)
@@ -32,8 +40,8 @@ func _enter_tree() -> void:
 	_clothing(&"jacket", "Black Jacket", "A heavy black padded jacket, worn open, with a hood folded into the collar.", S.TORSO, "Outfit_heavy_jacket", 8, 0.04)
 	_clothing(&"pants", "Denim Jeans", "Tough denim trousers. Protects your legs from thorns and cold.", S.LEGS, "Outfit_pants", 5, 0.03)
 	_clothing(&"boots", "Leather Boots", "Sturdy leather boots. The island floor is rough on bare feet.", S.FEET, "Outfit_boots", 3, 0.02)
-	_clothing(&"leather_helmet", "Leather Helmet", "Layers of boiled hide stitched into a close cap. Softens blows to the head.", S.HEAD, "Outfit_helmet", 2, 0.1)
-	_clothing(&"hide_vest", "Hide Chest Armour", "A thick plate of hardened animal hide strapped over the chest. Stops claws and teeth.", S.CHEST, "Outfit_vest", 4, 0.18)
+	_clothing(&"leather_helmet", "Reinforced Face Guard", "A scuffed ivory hockey-style shell on an elastic harness: angled eye ports, drilled breathing vents.", S.FACE, Outfit.FACE_GUARD, 2, 0.1)
+	_clothing(&"hide_vest", "Reinforced Chest Armour", "A canvas carrier with reinforced front and back plates and a flexible lower panel.", S.CHEST, Outfit.PLATE_CARRIER, 4, 0.18)
 	_clothing(&"leather_gloves", "Leather Gloves", "Rough leather gloves. Warm hands and a better grip on tools.", S.HANDS, "Outfit_gloves", 2, 0.03)
 
 	var bag := _add(&"sleeping_bag", "Sleeping Bag", "A padded cloth bedroll. Place it on flat ground: when you die you can wake up here instead of on a random beach.\nSelect it in the hotbar · LMB place · R rotate · E on it to pick it up again", 1, C.RESOURCE)
@@ -103,16 +111,22 @@ func _enter_tree() -> void:
 	_add(&"shotgun_shells", "Shotgun Shells", "12 gauge buckshot shells. Used by the Double-Barrel Shotgun.", 64, C.AMMO)
 	_add(&"weapon_parts", "Weapon Parts", "Springs, pins and a bolt carrier salvaged from a military armoury.\nValuable for repairing and building firearms.", 20, C.RESOURCE)
 
-	_clothing(&"military_helmet", "Military Helmet", "A steel combat helmet with a cracked olive shell. Strong protection for the head.", S.HEAD, "Outfit_helmet", 2, 0.16)
-	_clothing(&"kevlar_vest", "Kevlar Vest", "A ballistic plate carrier, scuffed but intact. The best chest protection on the island.", S.CHEST, "Outfit_vest", 4, 0.28)
+	_clothing(&"military_helmet", "Ivory Face Mask", "A weathered ivory hockey-style mask with a riveted steel brow bar, angled eye ports and drilled breathing vents.", S.FACE, Outfit.FACE_GUARD, 2, 0.16)
+	_clothing(&"kevlar_vest", "Plate Carrier", "A fitted carrier with front and rear protective plates, shoulder buckles and a padded waist strap.", S.CHEST, Outfit.PLATE_CARRIER, 4, 0.28)
 	_clothing(&"military_jacket", "Military Jacket", "A heavy black padded jacket, army issue, with reinforced shoulders and elbows.", S.TORSO, "Outfit_heavy_jacket", 9, 0.07)
-	_clothing(&"camo_pants", "Camo Pants", "Rip-stop camouflage trousers with knee pads.", S.LEGS, "Outfit_pants", 6, 0.06)
+	_clothing(&"camo_pants", "Segmented Leg Guards", "Strapped thigh plates with independent padded knee and shin guards.", S.LEGS, Outfit.LEG_GUARDS, 6, 0.06)
 	_clothing(&"combat_gloves", "Combat Gloves", "Black tactical gloves with hard knuckles.", S.HANDS, "Outfit_gloves", 2, 0.05)
 	_clothing(&"combat_boots", "Combat Boots", "Heavy black military boots with steel toes.", S.FEET, "Outfit_boots", 4, 0.05)
-	for id in [&"military_helmet", &"kevlar_vest", &"military_jacket", &"camo_pants", &"combat_gloves", &"combat_boots"]:
+	for id in [&"military_jacket", &"combat_gloves", &"combat_boots"]:
 		_items[id].outfit_tint = OUTFIT_TINTS[id]
 
 	# exclusion zone (the radioactive industrial site, ExclusionZone): blue hazmat suit and low-tier gun materials.
+	for id in [&"military_helmet", &"leather_helmet"]:
+		_items[id].icon = load("res://assets/icons/face_armor.png")
+	for id in [&"kevlar_vest", &"hide_vest"]:
+		_items[id].icon = load("res://assets/icons/chest_armor.png")
+	_items[&"camo_pants"].icon = load("res://assets/icons/leg_armor.png")
+
 	# rad_protection sums to 0.95 for the full suit (Radiation.protection); armour stays low: it is not combat gear.
 	# ONE complete suit: hood with visor and gas mask, body, gloves and boots; worn and taken off as one item and
 	# covers every clothing slot (Inventory refuses other clothing while it is worn).

@@ -12,8 +12,8 @@ import bpy, os
 import numpy as np
 
 RES = 2048
-# reference chest (lit) R:G:B = 1 : 0.58 : 0.41, texture 1 : 0.63 : 0.43 -> warmer and a little lighter
-GRADE = np.array([1.17, 1.06, 1.04], dtype=np.float32)
+# Median sRGB texture color for the medium-light brown skin grade.
+SKIN_COLOR = np.array([0.616, 0.493, 0.437], dtype=np.float32)
 
 
 # ------------------------------------------------------------------------------------------------ numpy helpers
@@ -182,8 +182,15 @@ def build(body, armature, eyes, diffuse_path, out_dir, report=print):
     scalp_col *= shadow[..., None]
     col = base * (1 - hair[..., None]) + scalp_col * hair[..., None]
 
-    # --- warm grade --------------------------------------------------------------------------------------
-    col = col * GRADE
+    # Grade the whole UV atlas before applying scene lighting. Retain the painted skin detail
+    # while setting one undertone for the face, body and first-person hands.
+    source_luma = col @ np.array([0.30, 0.55, 0.15], dtype=np.float32)
+    median = max(0.001, float(np.median(source_luma[covered])))
+    tone = (np.maximum(source_luma, 0.0) / median) ** 0.60
+    source_chroma = col / np.maximum(source_luma[..., None], 0.015)
+    neutral_chroma = np.median(source_chroma[covered], axis=0)
+    local_chroma = np.clip(source_chroma - neutral_chroma, -0.45, 0.45)
+    col = np.clip(tone[..., None] * (SKIN_COLOR + 0.072 * local_chroma), 0, 1)
 
     # --- light stubble on jaw, chin, upper lip -----------------------------------------------------------
     front = _smooth(hc_y + 0.03 - y, 0.0, 0.03)
@@ -201,7 +208,7 @@ def build(body, armature, eyes, diffuse_path, out_dir, report=print):
     ao = _bake(body, 'AO', keep_visible=(eyes.name,))[..., 0]
     ao = np.where(covered, ao, 1.0)
     ao = _pushpull(ao[..., None], covered.astype(np.float32))[..., 0]
-    col *= (0.45 + 0.55 * ao ** 0.8)[..., None]
+    col *= (0.73 + 0.27 * ao ** 0.85)[..., None]
     col = np.where(covered[..., None], col, _pushpull(col, covered.astype(np.float32)))
 
     # --- roughness: oily forehead / nose / scalp, matte hands and soles ----------------------------------

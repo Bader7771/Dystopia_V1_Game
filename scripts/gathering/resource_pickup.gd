@@ -1,6 +1,6 @@
 class_name ResourcePickup
 extends RigidBody3D
-## A bundle of a resource lying in the world (logs, stone chunks). Tossed out by physics, then settles and
+## An item or stack lying in the world. Tossed out by physics, then settles and
 ## freezes. Press E while looking at it to put it into the player's inventory; if the inventory is full the
 ## remainder stays on the ground.
 
@@ -9,16 +9,18 @@ const LAYER := 4   # physics layer 3: pickups (the player does not collide with 
 var item_id: StringName
 var amount := 0
 var extra := {}          ## per-item data that must survive being dropped (e.g. rounds in a rifle magazine)
-var _model: Node3D
+var claim: Callable
+var _model_override: PackedScene
 var _settle_t := 0.0
 var _taken := false
 
 
-static func create(id: StringName, qty: int, p_extra := {}) -> ResourcePickup:
+static func create(id: StringName, qty: int, p_extra := {}, model_override: PackedScene = null) -> ResourcePickup:
 	var p := ResourcePickup.new()
 	p.item_id = id
 	p.amount = qty
 	p.extra = p_extra
+	p._model_override = model_override
 	return p
 
 
@@ -33,22 +35,30 @@ func _ready() -> void:
 	angular_damp = 2.0
 	linear_damp = 0.4
 	var d: ItemData = Items.get_item(item_id)
+	var pickup_model := _model_override
+	if pickup_model == null and d:
+		pickup_model = d.pickup_model
 	var shape := BoxShape3D.new()
-	if d and d.pickup_model:
-		_model = d.pickup_model.instantiate()
-		add_child(_model)
-		var aabb := _aabb(_model)
+	if pickup_model:
+		var model := pickup_model.instantiate() as Node3D
+		add_child(model)
+		var meshes := model.find_children("*", "MeshInstance3D", true, false)
+		var aabb := _mesh_bounds(meshes)
 		shape.size = aabb.size.max(Vector3(0.12, 0.12, 0.12))
+		if item_id == SmokingSession.PACK and SmokingSession.remaining(extra) == 0:
+			for mesh in meshes:
+				if String(mesh.name).begins_with("Packed"):
+					mesh.hide()
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
 		cs.position = aabb.get_center()
 		add_child(cs)
-		for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		for mi in meshes:
 			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			if item_id == &"stone":   # same broken granite look as the deposits it came from
+			if _model_override == null and item_id == &"stone":   # match the natural stone deposits
 				(mi as MeshInstance3D).material_overlay = load("res://scripts/gathering/granite_overlay.tres")
 	else:
-		# no 3D model (clothing, consumables): a small upright card with the item icon
+		# Pickups without a model can use an upright card with the item icon.
 		if d and d.icon:
 			var sp := Sprite3D.new()
 			sp.texture = d.icon
@@ -65,12 +75,14 @@ func _ready() -> void:
 	add_to_group("pickups")
 
 
-func _aabb(n: Node) -> AABB:
+func _mesh_bounds(meshes: Array[Node]) -> AABB:
+	# Imported models can scale or offset a mesh through several parent nodes.
+	var to_local_space := global_transform.affine_inverse()
 	var out := AABB()
 	var first := true
-	for mi in n.find_children("*", "MeshInstance3D", true, false):
+	for mi in meshes:
 		var m := mi as MeshInstance3D
-		var a := m.transform * m.get_aabb()
+		var a := (to_local_space * m.global_transform) * m.get_aabb()
 		out = a if first else out.merge(a)
 		first = false
 	return out
@@ -97,7 +109,7 @@ func interact_prompt() -> String:
 func interact(who: PlayerInteraction) -> void:
 	if _taken:
 		return
-	var got := who.give(item_id, amount, extra)
+	var got: int = claim.call(who, amount, extra) if claim.is_valid() else who.give(item_id, amount, extra)
 	if got <= 0:
 		return
 	amount -= got

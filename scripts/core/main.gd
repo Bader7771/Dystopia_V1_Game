@@ -15,6 +15,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	world.build()
+	world.construction.bind_player(player)
 	Graphics.apply()
 	player.global_transform = world.spawn_transform()
 	player.process_mode = Node.PROCESS_MODE_INHERIT
@@ -35,3 +36,7 @@ func _ready() -> void:
 	if not wake:
 		Sfx.start_ambience()
 		Game.set_state(Game.State.PLAYING)
+	if "--grip-debug" in OS.get_cmdline_user_args():
+		var editor := preload("res://scripts/player/grip_editor.gd").new()
+		editor.vm = player.get_node("Body").viewmodel
+		add_child(editor)

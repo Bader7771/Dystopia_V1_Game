@@ -1,0 +1,9 @@
+PASS  military_helmet wears the hockey mask in the face slot with an icon
+PASS  leather_helmet wears the hockey mask in the face slot with an icon
+PASS  the face guard comes from hockey_mask.glb, not the old armour pack
+PASS  the mask is skinned to the survivor's live skeleton
+PASS  shell, strap and hardware surfaces (3)
+PASS  head-sized, not oversized ((0.17187, 0.267773, 0.244578))
+PASS  all 12571 vertex weights are on the head bone (0 elsewhere)
+PASS  the mask is never drawn on the first-person arms / camera
+failures: 0

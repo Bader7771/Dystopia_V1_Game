@@ -2,25 +2,13 @@ class_name ArmRig
 extends RefCounted
 ## First-person arm solver for the survivor skeleton (MakeHuman game-engine rig, the same model as the body).
 ##
-## Hands are placed by *palm frames*: a transform whose origin sits on the palm surface, X runs across the palm
-## along the natural grip line (heel of the hand -> index knuckle, i.e. along a gripped handle toward the thumb
-## side), Y is the palm normal (out of the palm, toward the gripped object) and Z = X x Y. The same convention is
-## used by the grip frames in HoldProfiles, so a hand lands on a handle with the correct orientation.
-##
-## Per arm, every frame:
-##   1. optional clavicle protraction when the target is at the edge of the reach (shoulders roll forward),
-##   2. two-bone IK (shoulder -> wrist) with an elbow pole; the upper arm and forearm are rotated with frame
-##      alignment so the elbow hinge stays in its anatomical plane (no twisted elbows),
-##   3. the hand gets the exact target orientation; part of the wrist roll is moved into the forearm (there is no
-##      twist bone, this avoids a "candy wrapper" wrist),
-##   4. fingers and thumb curl about their own joint axes (derived from the rest pose).
-## All maths happens in skeleton space with absolute (global) bone bases; local poses are written at the end.
+## The palm frame's X spans the knuckles toward the index finger. Y points into the palm's
+## contact surface. Z completes the frame. The finger direction is +Z on left and -Z on right.
+## Wrist positions, finger bend axes, and thumb opposition are derived from the skinned rest rig.
 
 const FINGERS := ["thumb", "index", "middle", "ring", "pinky"]
-const RELAXED_CURL := [0.25, 0.30, 0.30, 0.30, 0.35]
-## joint curl at full grip (radians) for segments 01, 02, 03
-const CURL := {"thumb": [0.35, 0.55, 0.65], "index": [1.2, 1.5, 0.9], "middle": [1.25, 1.55, 0.9],
-	"ring": [1.25, 1.55, 0.9], "pinky": [1.3, 1.5, 0.85]}
+const WRIST_LIMIT := deg_to_rad(57.0)
+const COMFORTABLE_WRIST := deg_to_rad(25.0)
 
 class ArmSide:
 	var s := ""                 # "l" / "r"
@@ -30,7 +18,11 @@ class ArmSide:
 	var hand := -1
 	var fingers := {}           # name -> [idx01, idx02, idx03]
 	var axes := {}              # bone idx -> local bend axis
-	var thumb_spread_axis := Vector3.ZERO
+	var spread_axes := {}
+	var hand_forward := Vector3.ZERO
+	var thumb_axis := Vector3.ZERO
+	var thumb_roll_sign := 1.0
+	var wrist_angle := 0.0
 	var len_a := 0.0
 	var len_b := 0.0
 	var u_rest := Vector3.ZERO  # rest directions (skeleton space)
@@ -69,35 +61,38 @@ func setup(p_skel: Skeleton3D) -> void:
 		sd.f_rest = (W - E).normalized()
 		sd.n_rest = sd.u_rest.cross(sd.f_rest).normalized()
 		sd.clav_len = S.distance_to(_pos(sd.clav))
-		# palm frame from the rest skeleton
 		var idx1 := _pos(sd.fingers["index"][0])
 		var pky1 := _pos(sd.fingers["pinky"][0])
 		var knuckles := (idx1 + _pos(sd.fingers["middle"][0]) + _pos(sd.fingers["ring"][0]) + pky1) * 0.25
-		var fdir := (knuckles - W).normalized()
-		var across := (idx1 - pky1).normalized()
-		var n := fdir.cross(across).normalized()
-		var thumb_tip := _pos(sd.fingers["thumb"][2]) + (_grest[sd.fingers["thumb"][2]] as Transform3D).basis.y * 0.025
-		if n.dot(thumb_tip - W) < 0.0:
+		var forward := (knuckles - W).normalized()
+		var across := idx1 - pky1
+		var x := (across - forward * across.dot(forward)).normalized()
+		var n := forward.cross(x).normalized()
+		if n.dot(_pos(sd.fingers["thumb"][2]) - W) < 0.0:
 			n = -n
-		var heel := W + (pky1 - W) * 0.35
-		var x := (idx1 - heel)
-		x = (x - n * x.dot(n)).normalized()
-		var palm_c := W.lerp(knuckles, 0.62) + n * 0.016
-		var palm := Transform3D(Basis(x, n, x.cross(n)), palm_c)
-		sd.palm_local = (_grest[sd.hand] as Transform3D).affine_inverse() * palm
-		# finger joint bend axes (local to each bone): curl turns the finger toward the palm normal
-		for f in FINGERS:
-			for k in 3:
-				var bi: int = sd.fingers[f][k]
-				if bi < 0:
-					continue
+		var hand_rest: Transform3D = _grest[sd.hand]
+		var palm := Transform3D(Basis(x, n, x.cross(n)), W.lerp(knuckles, 0.65) + n * 0.013)
+		sd.palm_local = hand_rest.affine_inverse() * palm
+		sd.hand_forward = hand_rest.basis.inverse() * forward
+		sd.thumb_roll_sign = -1.0 if s == "r" else 1.0
+		for finger in FINGERS:
+			var chain: Array = sd.fingers[finger]
+			var first := (_pos(chain[1]) - _pos(chain[0])).normalized()
+			var bend_plane := first.cross(n).normalized()
+			for joint in 3:
+				var bi: int = chain[joint]
 				var g: Transform3D = _grest[bi]
-				var dir := g.basis.y.normalized()   # bones point along +Y
-				var ax_model := dir.cross(n).normalized()
-				if f == "thumb":
-					# the thumb flexes across the palm toward the little finger
-					ax_model = dir.cross((n * 0.6 + (pky1 - _pos(bi)).normalized() * 0.4).normalized()).normalized()
-				sd.axes[bi] = (g.basis.inverse() * ax_model).normalized()
+				var direction := (_pos(chain[joint + 1]) - g.origin).normalized() if joint < 2 else g.basis.y.normalized()
+				var axis := (bend_plane - direction * bend_plane.dot(direction)).normalized()
+				if finger == "thumb":
+					var across_palm := (n * 0.38 - x * (0.82 if joint == 0 else 0.58) + forward * 0.32).normalized()
+					axis = direction.cross(across_palm).normalized()
+					if joint == 0:
+						sd.thumb_axis = g.basis.inverse() * direction
+				sd.axes[bi] = (g.basis.inverse() * axis).normalized()
+				if joint == 0:
+					sd.spread_axes[bi] = (g.basis.inverse() * direction.cross(x)).normalized()
+
 		sides[s] = sd
 
 
@@ -105,23 +100,34 @@ func _pos(i: int) -> Vector3:
 	return (_grest[i] as Transform3D).origin
 
 
-## Rest pose for an arm (used when a hand is free / hidden).
-func rest_arm(s: String, hang := 0.0) -> void:
-	var sd: ArmSide = sides[s]
-	for b in [sd.clav, sd.upper, sd.lower, sd.hand]:
-		skel.set_bone_pose_rotation(b, skel.get_bone_rest(b).basis.get_rotation_quaternion())
-	if hang != 0.0:
-		var g_clav: Basis = (_grest[sd.clav] as Transform3D).basis
-		var g_up: Basis = (_grest[sd.upper] as Transform3D).basis
-		var r := Basis(Vector3.RIGHT, hang)
-		skel.set_bone_pose_rotation(sd.upper, (g_clav.inverse() * r * g_up).get_rotation_quaternion())
-	curl(s, RELAXED_CURL)
+## Ease a released support hand toward its own rest pose.
+func rest_arm(side: String, delta := 0.0) -> void:
+	var sd: ArmSide = sides[side]
+	var blend := 1.0 - exp(-delta * 19.0) if delta > 0.0 else 1.0
+	for bone in [sd.clav, sd.upper, sd.lower, sd.hand]:
+		var rest := skel.get_bone_rest(bone).basis.get_rotation_quaternion()
+		skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(rest, blend))
+	curl(side, [], &"relaxed", delta)
+
+
+## Translation that puts a palm inside the arm's reach, before posing either hand.
+func reach_correction(side: String, palm: Transform3D) -> Vector3:
+	var sd: ArmSide = sides[side]
+	var shoulder := _pos(sd.upper)
+	var wrist := (palm * sd.palm_local.affine_inverse()).origin
+	var offset := wrist - shoulder
+	var distance := offset.length()
+	var reach := sd.len_a + sd.len_b
+	var fitted := clampf(distance, absf(sd.len_a - sd.len_b) + 0.014, reach - 0.012)
+	var direction := offset / distance if distance > 0.00001 else sd.f_rest
+	return shoulder + direction * fitted - wrist
 
 
 ## Place hand `s` so its palm frame matches `palm` (skeleton space). `pole` is the preferred elbow direction.
 ## Returns the resulting hand bone transform (skeleton space).
-func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, posed_torso := false) -> Transform3D:
+func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, posed_torso := false, preview := false) -> Transform3D:
 	var sd: ArmSide = sides[s]
+	palm.basis = palm.basis.orthonormalized()
 	var hand_target: Transform3D = palm * sd.palm_local.affine_inverse()
 	var g_clav0: Transform3D = _grest[sd.clav]
 	var parent_basis := _parent_basis(sd.clav)
@@ -146,7 +152,7 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, 
 	var to := W - S
 	var d := clampf(to.length(), absf(sd.len_a - sd.len_b) + 0.01, reach - 0.002)
 	sd.reached = to.length() <= reach
-	var dir := to.normalized()
+	var dir := to.normalized() if to.length_squared() > 0.000001 else sd.f_rest
 	var cos_s := clampf((sd.len_a * sd.len_a + d * d - sd.len_b * sd.len_b) / (2.0 * sd.len_a * d), -1.0, 1.0)
 	var ang := acos(cos_s)
 	var pole_n := (pole - dir * pole.dot(dir))
@@ -154,6 +160,29 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, 
 		var fallback := Vector3.BACK if absf(dir.z) < 0.9 else Vector3.UP
 		pole_n = fallback - dir * fallback.dot(dir)
 	pole_n = pole_n.normalized()
+	# Prefer a forearm that arrives along the hand instead of forcing the wrist to
+	# compensate for an elbow pole chosen independently of the grip.
+	var requested := hand_target.basis.orthonormalized()
+	var wrist_direction := (requested * sd.hand_forward).normalized()
+	var circle_radius := sin(ang) * sd.len_a
+	var forearm_along := (d - sd.len_a * cos(ang)) / sd.len_b
+	var forearm_across := circle_radius / sd.len_b
+	var elbow_from_hand := dir * dir.dot(wrist_direction) - wrist_direction
+	if elbow_from_hand.length_squared() > 0.0001 and forearm_across > 0.0001:
+		var guide := elbow_from_hand.normalized()
+		# The elbow lies on a circle. Keep the preferred pole if it is comfortable,
+		# otherwise move to the nearest point on the circle that meets the wrist limit.
+		var arm_dot := forearm_along * dir.dot(wrist_direction)
+		var elbow_dot := forearm_across * elbow_from_hand.length()
+		var max_alignment := arm_dot + elbow_dot
+		var preferred_alignment := arm_dot + elbow_dot * guide.dot(pole_n)
+		var alignment := minf(max_alignment, maxf(cos(WRIST_LIMIT - 0.015),
+			lerpf(preferred_alignment, max_alignment, 0.65)))
+		alignment = minf(alignment, cos(COMFORTABLE_WRIST))
+		if preferred_alignment < alignment:
+			var separation := atan2(dir.dot(guide.cross(pole_n)), guide.dot(pole_n))
+			var arc := acos(clampf((alignment - arm_dot) / elbow_dot, -1.0, 1.0))
+			pole_n = guide.rotated(dir, clampf(separation, -arc, arc))
 	var u := (dir * cos(ang) + pole_n * sin(ang)).normalized()
 	var elbow := S + u * sd.len_a
 	var f := (S + dir * d - elbow).normalized()
@@ -164,9 +193,19 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, 
 	# keep the hinge on the same side as at rest (n is the hinge axis; flipping it would bend the elbow backward)
 	var D_u := _align(sd.u_rest, sd.n_rest, u, n)
 	var D_f := _align(sd.f_rest, sd.n_rest, f, n)
-	# 3. hand: exact target; move part of the roll into the forearm
-	var g_hand_rest: Basis = (_grest[sd.hand] as Transform3D).basis
-	var D_h := hand_target.basis.orthonormalized() * g_hand_rest.inverse()
+	# Limit bend relative to the solved forearm, then use the remaining rotation as wrist roll.
+	var wrist_angle := f.angle_to(wrist_direction)
+	var limited := requested
+	sd.wrist_angle = minf(wrist_angle, WRIST_LIMIT)
+	if wrist_angle > WRIST_LIMIT:
+		var ahead := Basis(Quaternion(f, wrist_direction).slerp(Quaternion.IDENTITY,
+			1.0 - WRIST_LIMIT / wrist_angle)) * f
+		limited = Basis(Quaternion(wrist_direction, ahead)) * requested
+	var wrist := elbow + f * sd.len_b
+	if preview:
+		return Transform3D(limited, wrist)
+	var g_hand_rest: Basis = (_grest[sd.hand] as Transform3D).basis.orthonormalized()
+	var D_h := limited * g_hand_rest.inverse()
 	var rel := (D_f.inverse() * D_h).get_rotation_quaternion()
 	var tw := _twist_angle(rel, sd.f_rest)
 	D_f = D_f * Basis(sd.f_rest, tw * twist_share)
@@ -178,7 +217,6 @@ func solve_arm(s: String, palm: Transform3D, pole: Vector3, twist_share := 0.5, 
 	_set_rot(sd.lower, g_up, g_lo)
 	_set_rot(sd.hand, g_lo, g_ha)
 	# actual wrist (the target may be out of reach)
-	var wrist := elbow + f * sd.len_b
 	sd.hand_xf = Transform3D(g_ha, wrist)
 	return sd.hand_xf
 
@@ -189,19 +227,35 @@ func palm_xf(s: String) -> Transform3D:
 	return sd.hand_xf * sd.palm_local
 
 
-## Finger curls 0..1: [thumb, index, middle, ring, pinky].
-func curl(s: String, amounts: Array) -> void:
-	var sd: ArmSide = sides[s]
-	for fi in FINGERS.size():
-		var f: String = FINGERS[fi]
-		var c: float = amounts[fi] if fi < amounts.size() else 0.5
-		for k in 3:
-			var bi: int = sd.fingers[f][k]
-			if bi < 0:
-				continue
-			var rest_q := skel.get_bone_rest(bi).basis.get_rotation_quaternion()
-			var a: float = CURL[f][k] * c
-			skel.set_bone_pose_rotation(bi, rest_q * Quaternion(sd.axes[bi], a))
+## Apply the named pose with per-digit flexion weights, spread, and independent thumb roll.
+func curl(side: String, amounts: Array, style := &"handle", delta := 0.0, adjustments := {}) -> void:
+	var sd: ArmSide = sides[side]
+	var pose := HandPoses.get_pose(style)
+	var blend := 1.0 - exp(-delta * 22.0) if delta > 0.0 else 1.0
+	var joint_angles: Array = adjustments.get("joints", [])
+	var finger_spread: Array = adjustments.get("spread", [])
+	for digit in FINGERS.size():
+		var chain: Array = sd.fingers[FINGERS[digit]]
+		var weight := clampf(float(amounts[digit]), 0.0, 1.0) if digit < amounts.size() else 1.0
+		for joint in 3:
+			var bone: int = chain[joint]
+			var rest := skel.get_bone_rest(bone).basis.get_rotation_quaternion()
+			var bend := float(pose.flex[digit][joint]) * weight
+			var axis: Vector3 = sd.axes[bone]
+			var flex := Quaternion(axis, deg_to_rad(bend))
+			if joint == 0:
+				var spread := float(pose.spread[digit])
+				if digit < finger_spread.size():
+					spread += float(finger_spread[digit])
+				if digit == 0:
+					spread += float(adjustments.get("thumb_spread", 0.0))
+					var opposition := (float(pose.opposition) * weight + float(adjustments.get("thumb_roll", 0.0))) * sd.thumb_roll_sign
+					flex *= Quaternion(sd.thumb_axis, deg_to_rad(opposition))
+				flex = Quaternion(sd.spread_axes[bone], deg_to_rad(spread)) * flex
+			if digit < joint_angles.size():
+				var adjustment := clampf(float(joint_angles[digit][joint]), -10.0 - bend, 105.0 - bend)
+				flex *= Quaternion(axis, deg_to_rad(adjustment))
+			skel.set_bone_pose_rotation(bone, skel.get_bone_pose_rotation(bone).slerp(rest * flex, blend))
 
 
 func _parent_basis(i: int) -> Basis:

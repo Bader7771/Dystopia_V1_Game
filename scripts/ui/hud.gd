@@ -79,7 +79,7 @@ func setup(p_stats: PlayerStats, p_interaction: PlayerInteraction) -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gameplay.add_child(_toast)
 
-	_hint = UIStyle.label("WASD move  ·  SHIFT sprint  ·  SPACE jump  ·  CTRL crouch  ·  E interact  ·  TAB inventory  ·  1-6 / wheel hotbar\nLMB attack / shoot / draw  ·  RMB aim / spear throw stance  ·  R reload  ·  F inspect  ·  ESC pause", 15, UIStyle.TEXT_DIM)
+	_hint = UIStyle.label("WASD move  ·  SHIFT sprint  ·  SPACE jump  ·  CTRL crouch  ·  E interact  ·  TAB inventory  ·  H building plan  ·  1-6 / wheel hotbar\nLMB attack / shoot / draw  ·  RMB aim / spear throw stance  ·  R reload  ·  F inspect  ·  ESC pause", 15, UIStyle.TEXT_DIM)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_hint.position = Vector2(24, 20)
 	_gameplay.add_child(_hint)
@@ -140,7 +140,7 @@ func _on_state(s: int) -> void:
 func _on_target() -> void:
 	var playing := Game.state == Game.State.PLAYING
 	var res := interaction.target_resource if playing else null
-	var inter := interaction.target_interactable if playing else null
+	var inter := interaction.target_interactable if playing and is_instance_valid(interaction.target_interactable) else null
 	_target.set_target(res, interaction)
 	_prompt.set_text(inter.interact_prompt() if inter else "")
 	_crosshair.active = res != null or inter != null
@@ -175,8 +175,13 @@ func _process(delta: float) -> void:
 	# no dot crosshair while aiming down the rifle sights
 	if _weapon_hud and Game.state == Game.State.PLAYING:
 		_crosshair.visible = _weapon_hud.weapons.vm.aim < 0.5
-	if Game.state == Game.State.PLAYING and interaction.target_resource:
-		_target.refresh(interaction)
+	if Game.state == Game.State.PLAYING:
+		if interaction.target_resource:
+			_target.refresh(interaction)
+		var piece := interaction.target_interactable
+		if is_instance_valid(piece) and piece is BuildingPiece:
+			var planting := interaction.body.held_item() == BuildingData.SATCHEL
+			_prompt.set_text("" if planting else piece.interact_prompt())
 	# the rifle's magazine count is drawn on its slot and changes without an inventory signal
 	var ai := interaction.active_slot
 	if ai >= 0 and ai < _hotbar.size():
@@ -306,9 +311,12 @@ class InteractPrompt extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func set_text(t: String) -> void:
-		if t != "":
+		var show_text := t != ""
+		if show_text == get_meta("want", false) and (not show_text or t == _text):
+			return
+		if show_text:
 			_text = t
-		set_meta("want", t != "")
+		set_meta("want", show_text)
 		queue_redraw()
 
 	func _process(delta: float) -> void:

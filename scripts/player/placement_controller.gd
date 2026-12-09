@@ -1,16 +1,16 @@
 class_name PlacementController
 extends Node
-## Placement mode for deployable items (ItemData.placeable: the sleeping bag). While one is the selected hotbar
-## item a see-through preview of its model follows the crosshair on the ground: green where it can go, red (with
-## the reason) where it cannot. LMB places it, R turns it 45 degrees. The spot is checked here for the preview and
-## again by the server (RespawnSystem), which creates the real object; the item leaves the inventory when the
-## request is sent and comes back if the server refuses.
+## Draws the selected deployable's placement preview.
+## Sleeping bags use RespawnSystem. Satchels use the construction authority.
 
 const REACH := 4.0
 const MIN_DIST := 1.3          ## horizontal metres in front of the player (never on top of him)
 const ROT_STEP := PI / 4.0
 
 var _ghost: Node3D
+var _ghost_item: StringName
+var _ghost_meshes: Array[Node]
+var _satchel_requested := false
 var _label: Label3D
 var _ok_mat := StandardMaterial3D.new()
 var _bad_mat := StandardMaterial3D.new()
@@ -37,6 +37,8 @@ func _ready() -> void:
 
 ## The placeable item in the selected hotbar slot, or &"".
 func active_item() -> StringName:
+	if interaction.building_plan_active():
+		return &""
 	var s = interaction.inventory.get_slot(interaction.active_slot)
 	if s == null:
 		return &""
@@ -50,27 +52,73 @@ func is_valid() -> bool:
 
 func _process(_delta: float) -> void:
 	var id := active_item()
+	if id == BuildingData.SATCHEL:
+		return
+	_satchel_requested = false
 	if id == &"" or not Game.is_playing() or player.stats.dead:
 		if _ghost:
-			_ghost.visible = false
+			_ghost.hide()
 		return
-	if _ghost == null:
-		_make_ghost()
 	_update_spot()
+	_draw_preview(id)
+
+
+func _physics_process(_delta: float) -> void:
+	if active_item() != BuildingData.SATCHEL:
+		return
+	if Game.is_playing() and not player.stats.dead and _update_satchel():
+		_draw_preview(BuildingData.SATCHEL)
+	else:
+		_satchel_requested = false
+		if _ghost:
+			_ghost.hide()
+
+
+func _draw_preview(id: StringName) -> void:
+	if _ghost == null or _ghost_item != id:
+		_make_ghost(id)
 	_ghost.visible = true
 	_ghost.global_transform = _xf
 	var mat := _ok_mat if _reason == "" else _bad_mat
-	for mi: MeshInstance3D in _ghost.find_children("*", "MeshInstance3D", true, false):
-		mi.material_override = mat
-	_label.text = ("LMB  place     R  rotate" if _reason == "" else _reason)
+	for mesh: MeshInstance3D in _ghost_meshes:
+		mesh.material_override = mat
+	var instruction := "LMB  attach" if id == BuildingData.SATCHEL else "LMB  place     R  rotate"
+	_label.text = instruction if _reason == "" else _reason
 	_label.modulate = Color(0.85, 1.0, 0.85) if _reason == "" else Color(1.0, 0.55, 0.5)
 
 
-func _make_ghost() -> void:
-	_ghost = SleepingBag.MODEL.instantiate() as Node3D
+func _update_satchel() -> bool:
+	var world := get_tree().current_scene.get_node_or_null("World") as World
+	var raids := world.construction.raids if world and world.construction else null
+	if _satchel_requested:
+		_satchel_requested = false
+		var error := raids.place(interaction) if raids else "Raiding is unavailable in this session"
+		if error != "":
+			Game.toast(error, null, Game.Note.WARN)
+		else:
+			Game.toast("Satchel armed. Stand clear.", Items.get_item(BuildingData.SATCHEL).icon)
+			return false
+	if not raids:
+		return false
+	var spot := raids.candidate(interaction)
+	_reason = spot.reason
+	if not spot.has("xf"):
+		return false
+	_xf = spot.xf
+	return true
+
+
+func _make_ghost(id: StringName) -> void:
+	if _ghost:
+		_ghost.hide()
+		_ghost.queue_free()
+	_ghost_item = id
+	var model := Items.get_item(id).held_model if id == BuildingData.SATCHEL else SleepingBag.MODEL
+	_ghost = model.instantiate() as Node3D
 	_ghost.name = "PlacementPreview"
-	for mi: MeshInstance3D in _ghost.find_children("*", "MeshInstance3D", true, false):
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost_meshes = _ghost.find_children("*", "MeshInstance3D", true, false)
+	for mesh: MeshInstance3D in _ghost_meshes:
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_label = Label3D.new()
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_label.no_depth_test = true
@@ -78,7 +126,7 @@ func _make_ghost() -> void:
 	_label.pixel_size = 0.0011
 	_label.font_size = 28
 	_label.outline_size = 8
-	_label.position = Vector3(0, 0.7, 0)
+	_label.position = Vector3(0, 0.34 if id == BuildingData.SATCHEL else 0.7, 0)
 	_ghost.add_child(_label)
 	get_tree().current_scene.add_child(_ghost)
 
@@ -115,7 +163,13 @@ func _update_spot() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not Game.is_playing() or active_item() == &"":
+	var id := active_item()
+	if not Game.is_playing() or id == &"":
+		return
+	if id == BuildingData.SATCHEL:
+		if event.is_action_pressed("use"):
+			_satchel_requested = true
+			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("reload"):
 		_rot = wrapf(_rot + ROT_STEP, -PI, PI)
@@ -127,7 +181,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Try to place the selected item at the previewed spot. Returns true if the request went out.
 func place() -> bool:
-	if _pending or active_item() == &"":
+	if _pending or active_item() != SleepingBag.ITEM:
 		return false
 	_update_spot()
 	if _reason != "":

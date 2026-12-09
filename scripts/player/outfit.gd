@@ -3,7 +3,7 @@ extends RefCounted
 ## Shows the clothing a survivor wears. Works on any instance of the survivor model (world body, first-person
 ## arms, inventory preview). The model contains every wearable piece as its own skinned mesh (see
 ## tools/blender/make_character.py); worn pieces are shown, the rest hidden, and the body shader discards skin
-## under worn clothes. The linen shorts are always worn unless trousers cover them.
+## under worn clothes.
 ## Clothing packs (basic cloth outfit, blue hazmat suit) are separate glbs skinned to the same skeleton: their pieces
 ## are attached to the rig the first time they are worn. The hazmat suit covers the whole body: its hood and gloves
 ## also hide the head / hand skin (fp_body hide_regions, by bone weights) and the hair, brows and eyes.
@@ -24,14 +24,20 @@ const HEAVY_JACKET := "Outfit_heavy_jacket"     ## open-front black padded jacke
 const BALACLAVA := "Outfit_balaclava"           ## knitted balaclava (user model)
 const STREET_PIECES := [HEAVY_JACKET, BALACLAVA]
 ## pack -> its pieces (attached to the rig when first worn)
-const PACKS := {BASIC_PACK: BASIC_PIECES, HAZMAT_PACK: HAZMAT_PIECES, STREET_PACK: STREET_PIECES}
+const ARMOR_PACK := "res://assets/models/character/survivor_armor.glb"
+const PLATE_CARRIER := "Outfit_plate_carrier"
+const LEG_GUARDS := "Outfit_leg_guards"
+const ARMOR_PIECES := [PLATE_CARRIER, LEG_GUARDS]
+const HOCKEY_PACK := "res://assets/models/character/hockey_mask.glb"   # tools/blender/make_hockey_mask.py
+const FACE_GUARD := "Outfit_face_guard"   ## hockey-style ivory shell + steel brow bar + strap harness (head bone only)
+const HOCKEY_PIECES := [FACE_GUARD]
+const PACKS := {BASIC_PACK: BASIC_PIECES, HAZMAT_PACK: HAZMAT_PIECES, STREET_PACK: STREET_PIECES,
+	ARMOR_PACK: ARMOR_PIECES, HOCKEY_PACK: HOCKEY_PIECES}
 ## pieces also drawn on the first-person arms
 const FP_PIECES := [BASIC_SHIRT, HAZ_SUIT, HEAVY_JACKET]
-## on the first-person arms only their sleeves (and the suit's gloves) are drawn (fp_body arm_only)
-const SLEEVES_ONLY := [HAZ_SUIT, HEAVY_JACKET]
 static var _pack_assets := {}            ## piece -> [mesh, skin]
 const PIECES := ["Outfit_shirt", "Outfit_jacket", "Outfit_pants", "Outfit_boots", "Outfit_helmet", "Outfit_vest",
-	"Outfit_gloves", SHORTS, BASIC_SHIRT, BASIC_PANTS, BASIC_BOOTS, BASIC_WRAP, HAZ_SUIT, HEAVY_JACKET, BALACLAVA]
+	"Outfit_gloves", SHORTS, BASIC_SHIRT, BASIC_PANTS, BASIC_BOOTS, BASIC_WRAP, HAZ_SUIT, HEAVY_JACKET, BALACLAVA, PLATE_CARRIER, LEG_GUARDS, FACE_GUARD]
 ## skin hidden by the bone-weight regions (fp_body hide_regions): bit 1 head + neck, bit 2 hands, bit 4 neck base,
 ## bit 8 arms
 const REGION_HEAD := 1
@@ -54,7 +60,7 @@ const MASK := {
 const UNDER_ARMOUR := ["Outfit_jacket", "Outfit_shirt", BASIC_SHIRT]
 const ARMOUR := "Outfit_vest"
 ## Worn look: shared with the icon renders (tools/blender/make_survival_assets.py CLOTH_TINT).
-const TINTS := {"Outfit_shirt": Color(0.86, 0.8, 0.68), SHORTS: Color(0.36, 0.33, 0.27),
+const TINTS := {"Outfit_shirt": Color(0.86, 0.8, 0.68), SHORTS: Color(0.53, 0.47, 0.37),
 	"Outfit_helmet": Color(0.38, 0.34, 0.3), "Outfit_vest": Color(0.62, 0.55, 0.45), "Outfit_gloves": Color(0.28, 0.25, 0.22)}
 ## never drawn on the first-person arms (only the arms, hands, gloves and sleeves are)
 const VIEW_HIDDEN := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_pants", "outfit_boots", "outfit_shorts",
@@ -90,10 +96,11 @@ static func _prepare_mesh(mi: MeshInstance3D, clip_mode: int, shadow: int) -> vo
 			if nm.contains(h):
 				mi.set_meta("never_show", true)
 				mi.visible = false
-	var arm_only := clip_mode == 2 and piece in SLEEVES_ONLY
-	if mi.get_meta("is_body"):
+	var body: bool = mi.get_meta("is_body")
+	var sleeve_weights := clip_mode == 2 and piece != "" and mi.skin != null
+	if body:
 		_add_region_uv2(mi, false)
-	elif arm_only:
+	elif sleeve_weights:
 		_add_region_uv2(mi, true)
 	for s in mi.mesh.get_surface_count():
 		var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
@@ -104,6 +111,8 @@ static func _prepare_mesh(mi: MeshInstance3D, clip_mode: int, shadow: int) -> vo
 		m.shader = FP_SHADER
 		m.set_shader_parameter("clip_mode", clip_mode)
 		if src:
+			m.set_shader_parameter("roughness", src.roughness)
+			m.set_shader_parameter("metallic", src.metallic)
 			m.set_shader_parameter("albedo_tex", src.albedo_texture)
 			m.set_shader_parameter("albedo_color", src.albedo_color * TINTS.get(piece, Color.WHITE))
 			if src.normal_enabled and src.normal_texture:
@@ -119,7 +128,8 @@ static func _prepare_mesh(mi: MeshInstance3D, clip_mode: int, shadow: int) -> vo
 		if piece == SHORTS:
 			m.set_shader_parameter("roughness", 0.95)
 		m.set_shader_parameter("use_mask", mi.get_meta("is_body") or piece in UNDER_ARMOUR)
-		m.set_shader_parameter("arm_only", arm_only)
+		m.set_shader_parameter("body_arm_weights", body)
+		m.set_shader_parameter("sleeve_weights", sleeve_weights)
 		mi.set_surface_override_material(s, m)
 
 
@@ -129,9 +139,8 @@ static var _region_meshes := {}          ## source mesh -> copy with the region 
 ## by bone weight: UV2.x = weight on head / neck (+ 2 x eighths of neck-base / collarbone weight), UV2.y = weight
 ## on hand / finger bones (+ 2 x eighths of upper / lower arm weight: the open heavy jacket's sleeves) (fp_body
 ## hide_regions).
-## `arms`: instead UV2.x = weight on the arm bones, so the first-person arms keep only the sleeves of the puffy
-## hazmat jacket (fp_body arm_only). Done on the CPU once per mesh (reading bone weights in the shader breaks
-## Godot's GPU skinning).
+## For first-person clothes UV2.x is the combined arm and hand weight. For the skin the shader
+## derives that mask from the same packed weights used by the full-body material.
 static func _add_region_uv2(mi: MeshInstance3D, arms: bool) -> void:
 	if mi.skin == null or mi.mesh == null:
 		return
@@ -275,6 +284,7 @@ static func apply(root: Node, worn: Array) -> void:
 	if visible.has("Outfit_jacket"):
 		visible.erase("Outfit_shirt")
 		visible.erase(BASIC_SHIRT)
+	# The starter shorts are part of the base outfit, outside the inventory.
 	if not visible.has("Outfit_pants") and not visible.has(BASIC_PANTS) and not visible.has(HAZ_SUIT):
 		visible[SHORTS] = true
 	var regions := 0
@@ -320,7 +330,7 @@ static func apply(root: Node, worn: Array) -> void:
 
 
 const HEAD_PARTS := ["eyebrow", "eyelashes", "low-poly", "high-poly", "short02", "outfit_helmet", "outfit_facewrap",
-	"outfit_balaclava"]
+	"outfit_balaclava", "outfit_face_guard"]
 
 ## Hair / eyes / brows: keep their shadow but stop drawing them (camera about to enter the head).
 static func hide_head(root: Node) -> void:

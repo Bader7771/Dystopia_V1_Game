@@ -1,0 +1,12 @@
+[gd_resource type="StandardMaterial3D" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/survival/loot_crate_weathered_planks_diffuse_1k.jpg" id="1"]
+[ext_resource type="Texture2D" path="res://assets/models/survival/loot_crate_weathered_planks_nor_gl_1k.jpg" id="2"]
+
+[resource]
+resource_name = "Weathered island timber"
+albedo_texture = ExtResource("1")
+roughness = 0.87
+normal_enabled = true
+normal_scale = 0.66
+normal_texture = ExtResource("2")

@@ -18,8 +18,7 @@ signal landed(impact_speed: float)
 ## Landing faster than this (m/s, about a 4 m drop) hurts; FALL_DAMAGE hit points per m/s above it.
 const FALL_SAFE_SPEED := 11.0
 const FALL_DAMAGE := 9.0
-## A new player and a respawned survivor get the same castaway kit: a single rock (Rust Legacy). Never the old
-## inventory: that is in the backpack where he died.
+## New players and respawned survivors carry a single rock.
 const RESPAWN_KIT := [[&"rock", 1]]
 const DEATH_SEQUENCE := 3.6     ## seconds of the fall before the respawn map opens
 
@@ -49,6 +48,7 @@ func _ready() -> void:
 	stats.died.connect(_on_died)
 	var placement := PlacementController.new()
 	add_child.call_deferred(placement)
+	add_child.call_deferred(BuildingController.new())
 
 
 func _on_hurt(amount: float, from: Vector3) -> void:
@@ -71,6 +71,7 @@ func _on_died() -> void:
 	velocity = Vector3(0.0, minf(velocity.y, 0.0), 0.0)
 	var inter := $Interaction as PlayerInteraction
 	var body := $Body as PlayerBody
+	inter.put_away_plan()
 	body.play_death()
 	_death_camera()
 	# unfinished crafts give their materials back first, so they end up in the backpack too
@@ -170,7 +171,10 @@ func _physics_process(delta: float) -> void:
 	velocity.x = hvel.x
 	velocity.z = hvel.z
 	_prev_vy = velocity.y
+	var may_step := playing and is_on_floor() and velocity.y <= 0.0 and not dir.is_zero_approx()
 	move_and_slide()
+	if may_step:
+		_step_onto_foundation(dir)
 
 	if is_on_floor() and not _was_on_floor:
 		landed.emit(-_prev_vy)
@@ -188,6 +192,34 @@ func _physics_process(delta: float) -> void:
 	var want := crouch_height if is_crouching else stand_height
 	cap.height = move_toward(cap.height, want, delta * 4.0)
 	collider.position.y = cap.height * 0.5
+
+
+## The wooden deck presents a short step at its skirt. Check both motions so a
+## closed door, wall, or overhead obstruction can still stop the player.
+func _step_onto_foundation(direction: Vector3) -> void:
+	for i in get_slide_collision_count():
+		var contact := get_slide_collision(i)
+		var piece := contact.get_collider() as BuildingPiece
+		if not piece or piece.kind != BuildingData.FOUNDATION:
+			continue
+		var rise := piece.global_position.y - global_position.y
+		var normal := contact.get_normal()
+		if rise <= 0.012 or rise > BuildingData.FOOTING_DEPTH or normal.y > 0.65:
+			continue
+		var axis := Vector3.RIGHT if absf(normal.x) > absf(normal.z) else Vector3.BACK
+		var inward := axis * -signf(normal.dot(axis))
+		if inward.dot(direction) < 0.45:
+			continue
+		var lift := Vector3.UP * (rise + 0.025)
+		var raised := global_transform.translated(lift)
+		var distance := (piece.global_position - global_position).dot(inward) - BuildingData.GRID + 0.045
+		var advance := inward * maxf(distance, 0.045)
+		if test_move(global_transform, lift) or test_move(raised, advance):
+			continue
+		global_transform = raised.translated(advance)
+		velocity.y = 0.0
+		apply_floor_snap()
+		return
 
 
 ## Sweep the top of the capsule through the space gained by standing.

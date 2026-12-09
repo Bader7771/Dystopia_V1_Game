@@ -19,7 +19,8 @@ All assets are original or legally reusable (CC0 / OFL). No assets from other ga
 | Space | Jump |
 | Ctrl / C | Crouch |
 | Space (on the beach at start) | Wake up |
-| E | Collect pickups, open loot crates |
+| E | Collect pickups, open loot crates, operate your doors and storage |
+| H | Toggle the built-in building plan |
 | Tab / I | Open / close inventory |
 | 1-6, mouse wheel | Select hotbar slot (tools and weapons appear in your hands) |
 | Left mouse (hold) | Swing tool / attack (hatchet chops trees, pickaxe mines stone); AK-47: fire (automatic); bow: hold to draw, release to shoot; spear: thrust |
@@ -37,6 +38,68 @@ the world to drop it on the ground. The crafting panel on the right lists every 
 press CRAFT. The materials are taken when the job is queued; cancel a job (✕) to get them back; crafting continues
 with the inventory closed.
 Command-line options: `-- --seed=N` (fixed world layout), `-- --skip-intro` (start awake).
+
+
+## Building a base
+
+Press **H** to open construction and show the blue plan. Use **[** and **]** to switch categories and the wheel
+to choose a piece. Left click builds the selected piece. **R** rotates floors, roofs, and boxes or flips a wall
+or doorway on its edge. **H**, right click, or **Esc** puts the plan away and restores the selected hotbar item.
+
+1. Place a foundation on dry, suitable ground. Your first foundation claims a 9 m radius shown by a dashed blue line.
+2. Aim at a foundation edge to snap on another floor, a wall, or a doorway. Aim at the doorway to install its door.
+3. Aim at a wall or the floor tile below where the roof should go. Each roof tile needs a wall below one edge
+   or two adjoining roof tiles that already have support. Build inward from the exterior walls to roof larger rooms.
+4. Aim at the finished floor to place storage. Press **E** to open the box or operate the door.
+
+| Piece | Wood | Stone |
+|---|---:|---:|
+| Wooden foundation floor | 75 | 25 |
+| Wooden wall | 100 | 50 |
+| Wooden doorway | 85 | 35 |
+| Wooden door | 60 | 0 |
+| Wooden roof | 60 | 0 |
+| Large wooden box (18 slots) | 120 | 0 |
+
+While holding the plan, aim at a piece and press **F** twice to remove it. Remove its dependent pieces first.
+Empty a box before removing it. Removal returns no materials.
+
+Claims, structures, doors, box contents, and the owner's inventory save together to `user://saves/building_1337.json`.
+The save retains the island's scatter seed. Earlier pieces keep their saved positions and dimensions.
+Use `--building-save=/path/to/test.json` with a separate file for tests.
+
+## Door locks and raiding
+
+Craft a **Door Lock** for 30 metal fragments and 10 wood. Select it in the hotbar, aim at a closed wooden
+door you built, and press **E** to install and lock it. Aim at the iron lock beside the handle and press
+**E** to unlock or relock it. Press **E** on the door leaf away from the lock to open it. Anyone can operate
+an unlocked door. You can operate the lock from either side of the door.
+
+Craft a **Satchel Charge** for 45 gunpowder, 20 metal fragments and 8 cloth. Select it, aim at an unobstructed
+building surface within reach, then left-click and back away. The fuse lasts five seconds. Blast damage falls
+with distance, and nearby structures can take splash damage. Direct hits on a fresh structure take two charges
+for a door, roof or box, three for a wall or doorway, and four for a foundation. Destroying a support can bring
+down attached structures, including locked doors. Timber recoils on impact. A fatal hit splits it into short-lived
+physical fragments and throws the installed lock clear of the door. Destroyed storage boxes lose their contents.
+
+The construction save includes door locks, structural health, spent inventory and armed charges. The fuse
+deadline is saved, so a charge that expires while the game is closed detonates when that world loads. Base
+ownership uses the local profile selected by `--name=NAME`. This build supports local profiles in a shared world
+save. Network sessions still lack player and construction replication.
+
+The satchel uses the supplied OBJ geometry and UVs. The referenced `satchel charge.mtl` and texture files were
+absent, so the imported model has temporary colors. To restore the original materials, keep the MTL and its
+textures alongside the OBJ and use `tools/blender/fit_satchel.py` to re-export it.
+
+## Cigarette packet
+
+Collect the packet on the original camp's supply crate. Equip it from the hotbar and left-click to take one
+cigarette. Left-click again to light it. The default session restores up to 4 health over 16 seconds. Switching
+equipment or dying ends the session. The cigarette was already spent when it left the packet.
+
+Packets with the same remaining count stack together. The inventory details show the count per packet.
+Remaining counts and dropped packets are saved in local worlds. Tune `duration` and `health_per_cigarette`
+on the Smoking node in `scenes/player.tscn`.
 
 ## Weapons and wildlife
 
@@ -76,7 +139,7 @@ Command-line options: `-- --seed=N` (fixed world layout), `-- --skip-intro` (sta
 - **Inventory** (over the live, lightly blurred world): full-body 3D survivor (drag to turn him), six equipment
   slots (head, chest armour, jacket/shirt, gloves, pants, boots), 30-slot backpack, 6-slot belt (hotbar), selected
   item panel, cursor tooltips, drag & drop, stack split, drop to the ground, and the crafting panel.
-- **Crafting**: 12 recipes (stone hatchet and pickaxe, torch, spear, bow, arrows, leather helmet, hide chest armour,
+- **Crafting**: 12 recipes (stone hatchet and pickaxe, torch, spear, bow, arrows, reinforced face guard, reinforced chest armour,
   leather gloves, T-shirt, jeans, bandage) with required / owned materials, amount, total output and time, a queue
   of up to 8 jobs with progress, and cancel with refund. Finished items go into the inventory (or onto the ground
   if it is full).
@@ -100,10 +163,9 @@ Command-line options: `-- --seed=N` (fixed world layout), `-- --skip-intro` (sta
 - **Loot**: wooden supply crates at two camps, on beaches, in the forest and on hills. E opens the lid and a loot
   panel next to the inventory (Take All, drag, double-click). Contents are curated per location; the crates nearest
   the start hold the four clothing pieces.
-- **Clothing and armour**: Worn T-Shirt or Field Jacket (one top at a time), Denim Jeans, Leather Boots, Leather
-  Helmet, Hide Chest Armour, Leather Gloves. Wearing them changes the world body, the shadow, the inventory preview
-  and the first-person arms (sleeves, gloves). Armour pieces absorb part of incoming damage (shown in the
-  inventory, capped at 60%). The underwear stays visible wherever nothing covers it.
+- **Clothing and armour**. New survivors wake in worn linen shorts with a single rock. Plate carriers, segmented leg
+  guards and ivory full-face guards equip to chest, legs and face protection. Shirts, jackets, gloves, pants,
+  boots and fabric headwear use the existing wardrobe. Armour absorbs up to 60% of incoming damage.
 - **Audio**: synthesized hit, fall, break, pickup, cloth, crate and breathing sounds, plus surf and wind ambience
   that follow distance to the coast.
 
@@ -146,7 +208,7 @@ godot --path . -- --autotest=shots    # visual pass only
 godot --path . -- --autotest=perf     # per-feature FPS / GPU cost table
 godot --path . -- --autotest=combat --skip-intro    # weapons, wildlife AI, harvesting, reload, death / respawn
 godot --path . -- --autotest=vm --skip-intro        # first-person screenshots of every held item -> screenshots/vm/
-godot --path . -- --autotest=inventory --skip-intro # crafting queue, 6 equipment slots, armour, drag / split / drop
+godot --path . -- --autotest=inventory --skip-intro # crafting queue, 7 equipment slots, armour, drag / split / drop
 godot --path . -- --autotest=wildlife --skip-intro  # animal animation showcase -> screenshots/wildlife/
 ```
 
@@ -210,6 +272,7 @@ godot --path . -- --skip-intro --seed=11 --autotest=stream-shots    # detail vs 
 - Clothing: MakeHuman system assets (CC0): male_casualsuit05/06, shoes03.
 - Sounds: synthesized for this project by tools/make_sounds.py and tools/make_sounds_wildlife.py (no recordings used).
 - Survival weapons, ammo, meat, hide, wolf and bear models were generated using the Blender scripts in `tools/blender`.
+- Non-weapon inventory drops use “Prop Bag” by Grigorii Ischenko. [Original model](https://sketchfab.com/3d-models/prop-bag-3d18490e428c49049eeb17b2d9d4d722) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - The AK-47 uses “Ak47 Rust” by Kuba.Bajster. It was rescaled and fitted with separate magazine and charging-handle meshes and game sockets in `tools/blender/fit_legacy_ak.py`. [Original model](https://sketchfab.com/3d-models/ak47-rust-e62f7e5b297046a9872ed362b9706654) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - The double-barrel shotgun uses “Rust Double Barrel Shotgun” by jeod007. The game model and icon were adapted with a silver and rust finish, revised scale, a separate barrel assembly, and game sockets. The adapted model and icon are under CC BY-NC-SA 4.0. [Original model](https://sketchfab.com/3d-models/rust-double-barrel-shotgun-d97444ed26ca489ca1b7a82fcf8d79dd) · [License](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 - Human character: **MakeHuman** system assets (CC0) via **MPFB 2** for Blender.
@@ -218,7 +281,7 @@ godot --path . -- --skip-intro --seed=11 --autotest=stream-shots    # detail vs 
 
 ## Not in this MVP (by design)
 
-Multiplayer (the project is single-player; nothing to synchronise), building, day/night, saving, clothing warmth
+Multiplayer sessions, day/night, full world-state saving, clothing warmth
 effects, cooking, item loss on death.
 
 ## Graphics: look and quality presets

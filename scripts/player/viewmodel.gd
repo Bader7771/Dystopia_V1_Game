@@ -32,6 +32,8 @@ var item_id: StringName = &""        ## what is in the hands right now (lags wan
 var wanted_id: StringName = &""
 var profile := {}
 var parts := {}
+var active_sockets := {}
+var _last_palms := {}
 
 # --- animation state
 var raise := 0.0
@@ -65,6 +67,7 @@ var _shotgun_roll := 0.0
 var _cyl_angle := 0.0                ## revolver cylinder rotation
 var _cyl_target := 0.0
 var mag_state := 0                   ## rifle reload: 0 seated, 1 in hand (old), 2 gone, 3 in hand (new)
+var _support_weight := 0.0
 var _move := 0.0
 var _sprint := 0.0
 var _crouch := 0.0
@@ -80,6 +83,8 @@ var _flash_light: OmniLight3D
 var _flash_t := 0.0
 var _casings: Array = []
 var _player: PlayerController
+var smoking: SmokingSession
+var smoking_visual := SmokingPose.new()
 var attack_progress := 0.0           ## 0..1 while a strike clip plays (drives the world body's arm too)
 
 
@@ -87,6 +92,8 @@ func setup(player: PlayerController) -> void:
 	_player = player
 	_player.landed.connect(_landed)
 	name = "ViewModel"
+	# World held-item animation samples the completed first-person frame.
+	process_priority = -1
 	var scene: PackedScene = load(MODEL)
 	arms = scene.instantiate() as Node3D
 	arms.name = "ViewArms"
@@ -122,6 +129,13 @@ func set_item(id: StringName) -> void:
 		return
 	_lowering = true
 	_cancel_actions()
+
+
+func handoff(id: StringName) -> void:
+	wanted_id = id
+	_cancel_actions()
+	_swap()
+	raise = 1.0
 
 
 func is_ready() -> bool:
@@ -252,6 +266,7 @@ func _swap() -> void:
 		item.queue_free()
 		item = null
 	parts.clear()
+	_support_weight = 0.0
 	for c in _casings:
 		c.node.queue_free()
 	_casings.clear()
@@ -280,12 +295,12 @@ func _swap() -> void:
 	if item_id == &"":
 		switched.emit(item_id)
 		return
-	var data: ItemData = Items.get_item(item_id)
+	var model := held_scene(item_id)
 	profile = HoldProfiles.get_profile(item_id)
 	if profile.is_empty():
 		profile = HoldProfiles.get_profile(&"stone_hatchet")
-	if data and data.held_model:
-		item = data.held_model.instantiate() as Node3D
+	if model:
+		item = model.instantiate() as Node3D
 		item_root.add_child(item)
 		convert_materials(item)
 		for n in item.find_children("*", "Node3D", true, false):
@@ -312,6 +327,13 @@ func _swap() -> void:
 	switched.emit(item_id)
 
 
+static func held_scene(id: StringName) -> PackedScene:
+	if id == BuildingData.PLAN:
+		return BuildingData.model(id)
+	var data: ItemData = Items.get_item(id)
+	return data.held_model if data else null
+
+
 ## Magazine-fed rifles share the mag-swap reload choreography.
 func _mag_rifle() -> bool:
 	return item_id == &"ak47" or item_id == &"m4"
@@ -319,7 +341,10 @@ func _mag_rifle() -> bool:
 
 ## Swap the imported materials for the viewmodel shader, preserving the source textures.
 static func convert_materials(root: Node) -> void:
-	for c in root.find_children("*", "MeshInstance3D", true, false):
+	var meshes := root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.push_front(root)
+	for c in meshes:
 		var mi := c as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if mi.mesh == null:
@@ -354,9 +379,11 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	_update_state(delta)
+	active_sockets.clear()
 	if item_id == &"" or item == null:
-		rig.rest_arm("l", 0.0)
-		rig.rest_arm("r", 0.0)
+		smoking_visual.clear()
+		_release_hand("l", delta)
+		_release_hand("r", delta)
 		return
 	var view_xf := _item_pose(delta)
 	var to_skel := skel.global_transform.affine_inverse() * global_transform
@@ -364,28 +391,27 @@ func _process(delta: float) -> void:
 	var grips: Dictionary = profile.grips
 	var anchor: String = profile.get("anchor", "r")
 	var other := "l" if anchor == "r" else "r"
-	# anchor hand -> item follows the hand
-	rig.solve_arm(anchor, item_skel * grips[anchor], profile.poles.get(anchor, Vector3.DOWN))
-	var anchor_grip: Transform3D = grips[anchor]
-	var inverse_grip := anchor_grip.affine_inverse()
-	var actual := rig.palm_xf(anchor) * inverse_grip
 	_update_part_offsets(delta)
-	var target = support_target(other, actual, to_skel)
+	var target = support_target(other, item_skel, to_skel)
+	var anchor_grip := grip_socket(anchor)
+	if target != null and grips.has(other) and clip_name != "reload":
+		item_skel = _fit_pair(item_skel, to_skel, anchor, other)
+	rig.solve_arm(anchor, item_skel * anchor_grip, profile.poles.get(anchor, Vector3.DOWN))
+	var actual := rig.palm_xf(anchor) * anchor_grip.affine_inverse()
+	active_sockets[anchor] = actual * anchor_grip
+	_last_palms[anchor] = rig.palm_xf(anchor)
+	target = support_target(other, actual, to_skel)
 	if target == null:
-		rig.rest_arm(other, 0.0)
+		_support_weight = 0.0
+		_release_hand(other, delta)
 	else:
-		var other_pole: Vector3 = profile.poles.get(other, Vector3.DOWN)
-		rig.solve_arm(other, target, other_pole)
-		# Share small reach errors between both arms while keeping the primary grip attached.
-		if grips.has(other) and aim < 0.85 and clip_name != "reload":
-			var error: Vector3 = rig.palm_xf(other).origin - target.origin
-			if error.length_squared() > 0.000016:
-				item_skel.origin += error.limit_length(0.075) * (1.0 - aim)
-				rig.solve_arm(anchor, item_skel * anchor_grip, profile.poles.get(anchor, Vector3.DOWN))
-				actual = rig.palm_xf(anchor) * inverse_grip
-				target = support_target(other, actual, to_skel)
-				rig.solve_arm(other, target, other_pole)
-	item_root.global_transform = skel.global_transform * actual
+		if not grips.has(other):
+			_support_weight = move_toward(_support_weight, 1.0, delta * 11.0)
+			target = _neutral_palm(other).interpolate_with(target, _ease(_support_weight))
+		rig.solve_arm(other, target, profile.poles.get(other, Vector3.DOWN))
+		active_sockets[other] = target
+		_last_palms[other] = rig.palm_xf(other)
+	item_root.global_transform = skel.global_transform * model_frame(actual)
 	_animate_parts(delta)
 	_ak_bolt_left = move_toward(_ak_bolt_left, 0.0, delta)
 	if _loose_shell:
@@ -395,12 +421,56 @@ func _process(delta: float) -> void:
 	var curl: Array = profile.curls.get(anchor, [0.8, 0.9, 0.9, 0.9, 0.9])
 	if profile.has("ads") and clip_name != "reload":
 		curl = curl.duplicate()
-		curl[1] = lerpf(curl[1], 0.59, clampf(aim * 0.3 + _kick.y * 0.35, 0.0, 1.0))
-	rig.curl(anchor, curl)
+		curl[1] = lerpf(curl[1], 0.96, clampf(aim * 0.32 + _kick.y * 0.40, 0.0, 1.0))
+	rig.curl(anchor, curl, hand_style(anchor), delta, hand_adjustments(anchor))
 	if target != null:
-		rig.curl(other, support_curl(other))
+		rig.curl(other, support_curl(other), hand_style(other), delta, hand_adjustments(other))
+	if smoking:
+		smoking_visual.update(self, smoking, item_id, item, rig, skel, self, true)
 	_update_flash(delta)
 	_update_casings(delta)
+
+
+func _neutral_palm(side: String) -> Transform3D:
+	var outward := 1.0 if side == "r" else -1.0
+	var camera_to_skeleton := skel.global_transform.affine_inverse() * global_transform
+	return camera_to_skeleton * HoldProfiles.contact(side,
+		Vector3(outward * 0.31, -0.56, -0.11),
+		Vector3(outward * 0.05, -0.91, -0.4),
+		Vector3(-outward, -0.10, -0.15), Vector3.ZERO)
+
+
+func _release_hand(side: String, delta: float) -> void:
+	var neutral := _neutral_palm(side)
+	var previous: Transform3D = _last_palms.get(side, neutral)
+	rig.solve_arm(side, previous.interpolate_with(neutral, 1.0 - exp(-delta * 14.0)),
+		Vector3(-0.75 if side == "r" else 0.75, -1.0, -0.5))
+	_last_palms[side] = rig.palm_xf(side)
+	rig.curl(side, [], &"relaxed", delta)
+
+
+func _fit_pair(item_frame: Transform3D, camera_to_skeleton: Transform3D, main: String, support: String) -> Transform3D:
+	var main_grip := grip_socket(main)
+	var support_grip: Transform3D = item_frame.affine_inverse() * support_target(support, item_frame, camera_to_skeleton)
+	for pass_index in 4:
+		var correction: float = 0.0
+		for side in [support, main]:
+			var grip := main_grip if side == main else support_grip
+			var palm := item_frame * grip
+			var shift := rig.reach_correction(side, palm)
+			item_frame.origin += shift
+			palm.origin += shift
+			var fitted := rig.solve_arm(side, palm, profile.poles.get(side, Vector3.DOWN), 0.5, false, true)
+			var fitted_palm: Transform3D = fitted * rig.sides[side].palm_local
+			var turn := (fitted_palm.basis * palm.basis.transposed()).get_rotation_quaternion()
+			var angle := Quaternion.IDENTITY.angle_to(turn)
+			var rotation := Basis(Quaternion.IDENTITY.slerp(turn, minf(1.0, 0.16 / maxf(0.001, angle))))
+			item_frame.origin = fitted.origin + rotation * (item_frame.origin - fitted.origin)
+			item_frame.basis = rotation * item_frame.basis
+			correction += angle + shift.length()
+		if correction < 0.0005:
+			break
+	return item_frame
 
 
 func _update_state(delta: float) -> void:
@@ -489,6 +559,9 @@ func _on_clip_event(nm: String) -> void:
 ## Item transform in view space for this frame.
 func _item_pose(delta: float) -> Transform3D:
 	var xf: Transform3D = profile.pose
+	if smoking and SmokingPose.active(item_id, smoking) and not _lowering:
+		var idle := SmokingPose.pack_idle() if item_id == SmokingSession.PACK else SmokingPose.cigarette_idle()
+		return SmokingPose.primary(item_id, smoking) * idle.affine_inverse() * xf
 	if profile.has("ads") and aim > 0.0:
 		xf = xf.interpolate_with(profile.ads, _ease(aim))
 	if profile.has("drawn") and draw > 0.0:
@@ -580,9 +653,29 @@ static func _cr(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u: float) ->
 
 # ================================================================ second hand
 
+func grip_socket(side: String) -> Transform3D:
+	var socket: Transform3D = profile.grips[side]
+	socket.origin *= float(profile.get("scale", 1.0))
+	return socket
+
+
+func model_frame(item_frame: Transform3D) -> Transform3D:
+	item_frame.basis = item_frame.basis.scaled(Vector3.ONE * float(profile.get("scale", 1.0)))
+	return item_frame
+
+
 func support_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
+	var target = _support_target(side, model_frame(item_skel), to_skel)
+	if target != null:
+		target.basis = target.basis.orthonormalized()
+	return target
+
+
+func _support_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
 	var grips: Dictionary = profile.grips
 	match item_id:
+		SmokingSession.PACK, SmokingSession.CIGARETTE:
+			return SmokingPose.secondary(item_id, smoking, item_skel, to_skel) if smoking else null
 		&"ak47", &"m4":
 			return _rifle_left(item_skel)
 		&"shotgun":
@@ -604,14 +697,13 @@ func support_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
 				g = g.interpolate_with(load_grip, feed)
 			return item_skel * g
 		&"revolver":
-			var g: Transform3D = grips.l
-			if clip_name == "reload":
-				var loading := smoothstep(0.07, 0.32, clip_t) * (1.0 - smoothstep(1.78, 2.12, clip_t))
-				var load_grip: Transform3D = grips.l_load
-				load_grip.origin.y -= 0.055 * sin(PI * smoothstep(0.44, 0.78, clip_t))
-				load_grip.origin.z += 0.075 * sin(PI * smoothstep(0.82, 1.65, clip_t))
-				g = g.interpolate_with(load_grip, loading)
-			return item_skel * g
+			if clip_name != "reload":
+				return null
+			var loading := smoothstep(0.07, 0.32, clip_t) * (1.0 - smoothstep(1.78, 2.12, clip_t))
+			var load_grip: Transform3D = grips.l_load
+			load_grip.origin.y -= 0.055 * sin(PI * smoothstep(0.44, 0.78, clip_t))
+			load_grip.origin.z += 0.075 * sin(PI * smoothstep(0.82, 1.65, clip_t))
+			return item_skel * (grips.l_ready as Transform3D).interpolate_with(load_grip, loading)
 		&"stone_pickaxe":
 			var g: Transform3D = grips.l
 			g.origin.y += 0.075 * sin(PI * smoothstep(0.0, 0.44, clip_t)) if clip_name == "attack" else 0.0
@@ -638,7 +730,27 @@ func support_target(side: String, item_skel: Transform3D, to_skel: Transform3D):
 	return null
 
 
+func hand_style(side: String) -> StringName:
+	if clip_name == "reload" and side == "l":
+		return &"pinch"
+	return profile.get("styles", {}).get(side, &"handle")
+
+
+func hand_adjustments(side: String) -> Dictionary:
+	var source := profile
+	if item_id == SmokingSession.PACK and side == "r":
+		source = HoldProfiles.get_profile(SmokingSession.CIGARETTE)
+	# A hold fit stays with the prop until the support hand leaves it to reload.
+	if side == "l" and clip_name == "reload":
+		return {}
+	return source.get("hand_adjustments", {}).get(side, {})
+
+
 func support_curl(side: String) -> Array:
+	if item_id == SmokingSession.PACK:
+		return profile.curls.get(side, [])
+	if item_id == SmokingSession.CIGARETTE:
+		return SmokingPose.MATCH_FINGERS
 	if _mag_rifle() and (mag_state == 2 or clip_name == "reload" and _fired.has("mag_in") and not _fired.has("reloaded")):
 		return [0.6, 0.55, 0.6, 0.65, 0.7]
 	if clip_name == "reload" and item_id in [&"shotgun", &"revolver"]:
@@ -683,6 +795,8 @@ func _attach_mag_to_hand() -> void:
 	if m == null:
 		return
 	var in_palm: Transform3D = (profile.grips.l_mag as Transform3D).affine_inverse() * (parts.mag_rest as Transform3D)
+	in_palm.origin *= float(profile.get("scale", 1.0))
+	in_palm = model_frame(in_palm)
 	var palm_global := skel.global_transform * rig.palm_xf("l")
 	m.global_transform = palm_global * in_palm
 	m.visible = mag_state != 2

@@ -20,6 +20,7 @@ var monument: MilitaryMonument
 var exclusion: ExclusionZone        ## the radioactive industrial site (west plateau)
 var radiation: Radiation            ## server-side radiation exposure of every player
 var streamer: WorldStreamer
+var construction: BuildingWorld
 var respawn: RespawnSystem        ## death backpacks, beach respawn points, sleeping bags (node "Respawn")
 
 
@@ -96,6 +97,9 @@ func build() -> void:
 	streamer = WorldStreamer.new()
 	add_child(streamer)
 	streamer.setup(self)
+	construction = BuildingWorld.new()
+	add_child(construction)
+	construction.setup(self)
 	print("[World] built in %d ms" % (Time.get_ticks_msec() - t0))
 	built.emit()
 

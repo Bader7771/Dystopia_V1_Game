@@ -129,6 +129,20 @@ func _register_body(body: CollisionObject3D) -> void:
 	c.shapes += shapes.size()
 
 
+func register_construction(body: BuildingPiece) -> void:
+	var chunk := chunk_at(body.global_position)
+	chunk.bodies.append(body)
+	chunk.shapes += body.get_child_count() - 1
+	if not chunk.colliders_on:
+		body.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func unregister_construction(body: BuildingPiece) -> void:
+	var chunk := chunk_at(body.global_position)
+	chunk.bodies.erase(body)
+	chunk.shapes -= body.get_child_count() - 1
+
+
 # ---------------------------------------------------------------- update
 
 func _process(delta: float) -> void:

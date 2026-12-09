@@ -86,6 +86,18 @@ func _run() -> void:
 		await _frames(1)
 	var p: PlayerController = Game.player
 	var cam: PlayerCamera = p.head
+	if mode in ["equipment-rework", "equipment-returning"]:
+		await preload("res://scripts/core/equipment_playtest.gd").new().run(self, p, mode == "equipment-returning")
+		_finish()
+		return
+	if mode == "grips":
+		await preload("res://scripts/core/grip_playtest.gd").new().run(self, p)
+		_finish()
+		return
+	if mode.begins_with("base-"):
+		await preload("res://scripts/core/base_playtest.gd").new().run(self, p, mode)
+		_finish()
+		return
 	if mode == "basic-outfit":
 		await _basic_outfit_test(p)
 		_finish()
@@ -249,6 +261,10 @@ func _run() -> void:
 		return
 	if mode == "street-clothing":
 		await _street_clothing_test(p)
+		_finish()
+		return
+	if mode == "hockey-mask":
+		await _hockey_mask_test(p)
 		_finish()
 		return
 	if mode == "exclusion-bench":
@@ -934,13 +950,13 @@ func _survival_test(p: PlayerController) -> void:
 
 
 ## Temporary third-person camera on the player, body rendered visibly.
-func _third_person_shot(p: PlayerController, name: String, settle := 0.8) -> void:
+func _third_person_shot(p: PlayerController, name: String, settle := 0.8, close := false) -> void:
 	var body := p.get_node("Body") as PlayerBody
 	var c := Camera3D.new()
 	get_tree().current_scene.add_child(c)
 	var fwd := -p.global_basis.z
-	c.global_position = p.global_position + fwd * 2.6 + Vector3(0, 1.45, 0) + p.global_basis.x * 0.8
-	c.look_at(p.global_position + Vector3(0, 1.0, 0))
+	c.global_position = p.global_position + fwd * (1.2 if close else 2.6) + Vector3(0, 1.45, 0) + p.global_basis.x * 0.8
+	c.look_at(p.global_position + Vector3(0, 1.52 if close else 1.0, 0))
 	c.fov = 50
 	c.current = true
 	Outfit.set_shadow(body.shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
@@ -1214,7 +1230,7 @@ func _inventory_test(p: PlayerController) -> void:
 	_check(Game.state == Game.State.INVENTORY and ui.visible, "TAB opens the inventory")
 	var bg := ui.get_child(0) as ColorRect
 	_check(bg.material is ShaderMaterial and (bg.material as ShaderMaterial).shader.resource_path.ends_with("ui_blur.gdshader"), "world behind the inventory is blurred (not a solid panel)")
-	_check(ui.debug_slot_count() == Inventory.HOTBAR_SIZE + Inventory.MAIN_SIZE + Inventory.EQUIP_SIZE, "%d slots incl. 6 equipment slots" % ui.debug_slot_count())
+	_check(ui.debug_slot_count() == Inventory.HOTBAR_SIZE + Inventory.MAIN_SIZE + Inventory.EQUIP_SIZE, "%d slots including %d equipment slots" % [ui.debug_slot_count(), Inventory.EQUIP_SIZE])
 	await _shot("inventory/01_open")
 
 	# --- crafting: requirements, queue, output, cancel + refund
@@ -1250,7 +1266,7 @@ func _inventory_test(p: PlayerController) -> void:
 	while not crafting.jobs.is_empty() and Time.get_ticks_msec() - t0 < 60000:
 		await _wait(0.5)
 	_check(crafting.jobs.is_empty(), "queue finished with the inventory closed")
-	_check(inv.count(&"leather_helmet") == 2 and inv.count(&"hide_vest") == 1 and inv.count(&"leather_gloves") == 1, "crafted 2 helmets, 1 vest, 1 pair of gloves")
+	_check(inv.count(&"leather_helmet") == 2 and inv.count(&"hide_vest") == 1 and inv.count(&"leather_gloves") == 1, "crafted 2 face guards, 1 chest armor, 1 pair of gloves")
 	await _tap(KEY_TAB)
 	await _wait(0.4)
 
@@ -2528,7 +2544,11 @@ func _double_barrel_test(p: PlayerController) -> void:
 	gun.fired.connect(func(): barrels.append(vm._muzzle_part))
 	inter.inventory.add_item(&"shotgun", 1)
 	inter.inventory.add_item(&"shotgun_shells", 3)
-	inter.select_slot(3)
+	for slot in Inventory.HOTBAR_SIZE:
+		var stack = inter.inventory.get_slot(slot)
+		if stack != null and stack.id == &"shotgun":
+			inter.select_slot(slot)
+			break
 	await _wait_for_pose(func(): return vm.is_ready())
 	_check(gun.loaded() == 2 and gun.reserve() == 3, "picking up the shotgun starts with two shells chambered")
 	var hud := get_tree().current_scene.get_node("UI/HUD") as HUD
@@ -4784,6 +4804,122 @@ func _hazmat_test(p: PlayerController) -> void:
 		off = off and (mi == null or not mi.visible)
 	_check(off, "removing the suit hides it completely")
 	_check(Radiation.protection(inter.inventory.equipped()) == 0.0, "and removes the protection")
+
+
+## Hockey-style face mask (tools/blender/make_hockey_mask.py -> hockey_mask.glb): worn by both face items, rigid on
+## the head bone, close shots from four sides, then on the move (walk, sprint, crouch, jump, aim) and first person.
+## Run with:  godot --path . -- --skip-intro --autotest=hockey-mask --capture-dir=res://review/hockey_mask/game
+func _hockey_mask_test(p: PlayerController) -> void:
+	while Game.state != Game.State.PLAYING:
+		await _frames(1)
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	var world := get_tree().current_scene.get_node("World") as World
+	var inter := p.get_node("Interaction") as PlayerInteraction
+	var body := p.get_node("Body") as PlayerBody
+	_strip(inter)
+	for id in [&"military_helmet", &"leather_helmet"]:
+		var it := Items.get_item(id)
+		_check(it.outfit_mesh == Outfit.FACE_GUARD and it.equip_slot == ItemData.Slot.FACE and it.icon != null,
+			"%s wears the hockey mask in the face slot with an icon" % id)
+	_check(Outfit.FACE_GUARD in Outfit.PACKS[Outfit.HOCKEY_PACK] and not Outfit.FACE_GUARD in Outfit.PACKS[Outfit.ARMOR_PACK],
+		"the face guard comes from hockey_mask.glb, not the old armour pack")
+	p.global_transform = world.camp_transform()
+	p.head.look(0.0, -p.head.pitch)
+	inter.select_slot(5)
+	await _wait(0.5)
+	_wear(inter, [&"military_helmet"])
+	await _wait(0.4)
+	var skel := body.shadow_skel
+	var mi := skel.get_node_or_null(NodePath(Outfit.FACE_GUARD)) as MeshInstance3D
+	_check(mi != null and mi.visible and mi.skin != null and mi.skeleton == NodePath(".."), "the mask is skinned to the survivor's live skeleton")
+	if mi == null:
+		return
+	var binds: Array[String] = []
+	for b in mi.skin.get_bind_count():
+		binds.append(String(mi.skin.get_bind_name(b)))
+	var mats := mi.mesh.get_surface_count()
+	_check(mats == 3, "shell, strap and hardware surfaces (%d)" % mats)
+	var aabb := mi.get_aabb()
+	_check(aabb.size.x < 0.25 and aabb.size.y < 0.32 and aabb.size.z < 0.28, "head-sized, not oversized (%s)" % aabb.size)
+	var head_bone := skel.find_bone("head")
+	# rigid on the skull: every vertex weight goes to the head bind, so no animation can bend or slide it
+	var off_head := 0
+	var weighted := 0
+	for sf in mats:
+		var arr := mi.mesh.surface_get_arrays(sf)
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		for k in bones.size():
+			if wts[k] > 0.001:
+				weighted += 1
+				var bn := mi.skin.get_bind_name(bones[k])
+				if bn == &"" and mi.skin.get_bind_bone(bones[k]) >= 0:
+					bn = skel.get_bone_name(mi.skin.get_bind_bone(bones[k]))
+				if String(bn) != "head":
+					off_head += 1
+	_check(weighted > 0 and off_head == 0, "all %d vertex weights are on the head bone (%d elsewhere)" % [weighted, off_head])
+	var head_cam := func(nm: String, dir: Vector3, dist := 0.62) -> void:
+		var c := Camera3D.new()
+		p.add_child(c)        # rides with the player while it moves
+		var hp := skel.global_transform * skel.get_bone_global_pose(head_bone)
+		var centre := hp.origin + Vector3(0, 0.03, 0)
+		var d := (p.global_basis * dir).normalized()
+		c.global_position = centre + d * dist
+		c.look_at(centre)
+		c.fov = 30
+		c.current = true
+		Outfit.set_shadow(body.shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		var vm := p.head.camera.get_node("ViewModel") as Node3D
+		vm.visible = false
+		await _wait(0.5)
+		await _shot(nm)
+		Outfit.set_shadow(body.shadow_root, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+		vm.visible = true
+		p.head.camera.current = true
+		c.queue_free()
+		await _wait(0.15)
+	await head_cam.call("hm_front", Vector3(0, 0.05, -1))
+	await head_cam.call("hm_three_quarter", Vector3(0.75, 0.12, -1))
+	await head_cam.call("hm_side", Vector3(1, 0.05, 0))
+	await head_cam.call("hm_back", Vector3(0.3, 0.25, 1))
+	Input.action_press("move_forward")
+	await _wait(0.6)
+	await _third_person_shot(p, "hm_walk", 0.3, true)
+	Input.action_press("sprint")
+	await _wait(0.5)
+	await head_cam.call("hm_sprint_side", Vector3(1, 0.1, -0.3), 0.9)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	Input.action_press("crouch")
+	await _wait(0.5)
+	await head_cam.call("hm_crouch", Vector3(0.7, 0.2, -1), 0.9)
+	Input.action_release("crouch")
+	await _wait(0.4)
+	Input.action_press("jump")
+	await _frames(8)
+	Input.action_release("jump")
+	await _third_person_shot(p, "hm_jump", 0.1, true)
+	await _wait(0.8)
+	p.head.look(0.0, 0.7)
+	await _wait(0.3)
+	await head_cam.call("hm_look_down", Vector3(0.8, 0.1, -1), 0.8)
+	p.head.look(0.0, -1.2)
+	await _wait(0.3)
+	await head_cam.call("hm_look_up", Vector3(0.8, 0.1, -1), 0.8)
+	p.head.look(0.0, 0.5)
+	inter.inventory.add_item(&"revolver", 1, {"ammo": 2})
+	for i in inter.inventory.storage_size:
+		var sl = inter.inventory.get_slot(i)
+		if sl and sl.id == &"revolver" and i < Inventory.HOTBAR_SIZE:
+			inter.select_slot(i)
+	await _wait(0.6)
+	Input.action_press("aim")
+	await _wait(0.4)
+	await _third_person_shot(p, "hm_aim", 0.3)
+	Input.action_release("aim")
+	await _wait(0.3)
+	await _shot("hm_first_person")
+	_check(not body.viewmodel.skel.has_node(NodePath(Outfit.FACE_GUARD)), "the mask is never drawn on the first-person arms / camera")
 
 
 ## The user's heavy jacket (replaces the old green jacket model, black) and the cheap craftable balaclava.

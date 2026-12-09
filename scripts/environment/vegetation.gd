@@ -18,6 +18,8 @@ var tree_records: Array = []
 
 var _fir_meshes: Array[Mesh] = []
 var _pine_meshes: Array[Mesh] = []
+var _ground_cover: Dictionary = {}
+var _hidden_cover: Dictionary = {}
 
 
 func build(island: IslandMap) -> void:
@@ -212,7 +214,59 @@ func _make_multimesh(nm: String, mesh: Mesh, xfs: Array, vis_begin: float, vis_e
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+	if nm.begins_with("Grass_") or nm.begins_with("Ferns_") or nm.begins_with("Saplings_"):
+		var positions := PackedVector2Array()
+		positions.resize(xfs.size())
+		for i in xfs.size():
+			var pos: Vector3 = xfs[i].origin
+			positions[i] = Vector2(pos.x, pos.z)
+		var cell := _cover_cell(positions[0])
+		if not _ground_cover.has(cell):
+			_ground_cover[cell] = []
+		_ground_cover[cell].append({"mesh": mm, "positions": positions})
 	return mmi
+
+
+func _cover_cell(point: Vector2) -> Vector2i:
+	return Vector2i(floori(point.x / TREE_CHUNK), floori(point.y / TREE_CHUNK))
+
+
+## Suppress only decorative plants under a physical floor. Reference counts let adjacent
+## tiles share the cleared rim and restore the exact scatter transforms when removed.
+func set_foundation_cover(center: Vector3, half_width: float, covered: bool) -> void:
+	var margin := Vector2.ONE * (half_width + 0.60)
+	var point := Vector2(center.x, center.z)
+	var bounds := Rect2(point - margin, margin * 2.0)
+	var first := _cover_cell(bounds.position)
+	var last := _cover_cell(bounds.end)
+	for z in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			for batch: Dictionary in _ground_cover.get(Vector2i(x, z), []):
+				_update_foundation_cover(batch.mesh, batch.positions, bounds, covered)
+
+
+func _update_foundation_cover(mesh: MultiMesh, positions: PackedVector2Array, bounds: Rect2, covered: bool) -> void:
+	var hidden: Dictionary = _hidden_cover.get(mesh, {})
+	for i in positions.size():
+		if not bounds.has_point(positions[i]):
+			continue
+		var entry: Dictionary = hidden.get(i, {})
+		if covered:
+			if entry.is_empty():
+				var xf := mesh.get_instance_transform(i)
+				hidden[i] = {"transform": xf, "count": 1}
+				mesh.set_instance_transform(i, xf.scaled_local(Vector3.ONE * 0.001))
+			else:
+				entry.count += 1
+		elif not entry.is_empty():
+			entry.count -= 1
+			if entry.count == 0:
+				mesh.set_instance_transform(i, entry.transform)
+				hidden.erase(i)
+	if hidden.is_empty():
+		_hidden_cover.erase(mesh)
+	else:
+		_hidden_cover[mesh] = hidden
 
 
 # ---------------------------------------------------------------- grass

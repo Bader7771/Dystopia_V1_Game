@@ -347,6 +347,26 @@ def wind_loop():
 
 
 
+def satchel_fuse():
+    rnd = random.Random(298)
+    n = int(0.62 * SR)
+    hiss = bandpass(noise(n, rnd), 3650, 0.65)
+    dry = bandpass(noise(n, rnd), 1740, 1.6)
+    crackle = [sample * (0.2 + 0.8 * rnd.random() ** 8) for sample in dry]
+    signal = mix(scale(hiss, 0.31), scale(crackle, 0.69))
+    return fade_out(mul(signal, env_exp(n, 0.85, 0.012)), 0.035)
+
+
+def satchel_blast():
+    rnd = random.Random(596)
+    n = int(1.62 * SR)
+    snap = mul(bandpass(noise(n, rnd), 980, 0.75), env_exp(n, 0.07, 0.003))
+    tail = mul(lowpass(noise(n, rnd), 390), env_exp(n, 0.32, 0.009))
+    bass = mode(n, 66, 0.15, 0.62, drift=-0.33)
+    bounce = mix(scale(snap[:6200], 0.17), scale(tail[:14000], 0.24), at=[7300, 10300])
+    return fade_out(mix(scale(snap, 1.4), scale(tail, 1.6), bass, bounce), 0.12)
+
+
 if __name__ == "__main__":   # tools/make_sounds_wildlife.py imports the helpers above
     os.makedirs(out_dir, exist_ok=True)
     for k in range(3):
@@ -364,3 +384,5 @@ if __name__ == "__main__":   # tools/make_sounds_wildlife.py imports the helpers
     save("wake_breath", wake_breath(), -9.0)
     save("surf_loop", surf_loop(), -3.0)
     save("wind_loop", wind_loop(), -3.0)
+    save("satchel_fuse", satchel_fuse(), -5.0)
+    save("satchel_blast", satchel_blast(), -0.8)

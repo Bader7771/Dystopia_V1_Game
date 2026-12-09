@@ -1,7 +1,7 @@
 """Build the player survivor with MPFB (MakeHuman for Blender, CC0 assets) and export a GLB for Godot.
 
-The survivor is an adult man with brown skin, a shaved (bald) head and no beard. He wears only simple linen
-shorts. Every wearable piece of clothing is exported as its own skinned
+The survivor is an adult man with medium-light brown skin, a shaved head, and worn linen shorts.
+Every wearable piece is exported as its own skinned
 mesh on the same skeleton so the game can show / hide it when the player equips it:
 
     Outfit_shorts  linen underwear shorts (made here from the body surface)
@@ -13,14 +13,14 @@ mesh on the same skeleton so the game can show / hide it when the player equips 
     Outfit_vest    hide chest armour  (grown from the torso, made here)
     Outfit_gloves  leather gloves     (grown from the hands, made here)
 
-The skin hidden under each piece is NOT deleted. Instead the body gets a vertex colour mask
-(R shirt, G jacket, B pants, A boots) that the game shader uses to discard skin under equipped clothes.
+The body includes vertex colour masks for removable clothing. The skin fully enclosed by
+the permanent shorts is trimmed to avoid fabric intersections in motion.
 
 Run: blender -b -P make_character.py -- <out.glb> <source_assets dir>     (needs the MPFB extension)
 """
 import bpy
 import math, bmesh, sys, os
-from mathutils import kdtree
+from mathutils import Vector, kdtree
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.exportservice import ExportService
@@ -291,6 +291,24 @@ for _ in range(12):
     upd = {v: (ns[0].co + ns[1].co) * 0.5 for v, ns in ring.items() if len(ns) == 2}
     for v, co in upd.items():
         v.co = v.co.lerp(co, 0.5)
+# Square up the waist opening into a narrow woven band, keeping the skin weights.
+loops = []
+remaining = set(boundary)
+while remaining:
+    first = remaining.pop()
+    loop = {first}
+    pending = [first]
+    while pending:
+        for neighbor in ring[pending.pop()]:
+            if neighbor in remaining:
+                remaining.remove(neighbor)
+                loop.add(neighbor)
+                pending.append(neighbor)
+    loops.append(loop)
+waist = max(loops, key=lambda vertices: sum(v.co.z for v in vertices) / len(vertices))
+for vertex in waist:
+    p = vertex.co
+    p.z = 1.046 + 0.008 * max(0.0, min(1.0, (p.y + 0.12) / 0.24))
 weights = {v: crotch_weight(v.co) for v in bm.verts}
 # 1. iron out the groin: heavy Laplacian smoothing, weighted, hems fixed
 for _ in range(60):
@@ -315,6 +333,29 @@ for _ in range(3):   # relax the offset surface (no pinched folds)
             continue
         avg = sum((e.other_vert(v).co for e in v.link_edges), v.co * 0.0) / len(v.link_edges)
         v.co = v.co.lerp(avg, 0.35)
+# Sew a double-thickness waistband over the top fabric opening.
+bm.normal_update()
+waist_edges = [edge for edge in bm.edges if edge.is_boundary and all(v in waist for v in edge.verts)]
+band_top, band_bottom = {}, {}
+deform = bm.verts.layers.deform.active
+for vertex in waist:
+    outward = vertex.normal.copy()
+    outward.z = 0
+    outward.normalize()
+    center = vertex.co + outward * .007
+    band_top[vertex] = bm.verts.new(center + Vector((0,0,.011)))
+    band_bottom[vertex] = bm.verts.new(center - Vector((0,0,.020)))
+    if deform is not None:
+        for group, weight in vertex[deform].items():
+            band_top[vertex][deform][group] = weight
+            band_bottom[vertex][deform][group] = weight
+for edge in waist_edges:
+    a, b = edge.verts
+    face = bm.faces.new((band_bottom[a], band_bottom[b], band_top[b], band_top[a]))
+    face.material_index = 1
+    face.normal_update()
+    if face.normal.dot(a.normal+b.normal) < 0:
+        face.normal_flip()
 bm.to_mesh(shorts.data); bm.free()
 
 for p in shorts.data.polygons:
@@ -334,6 +375,17 @@ tex.image = bpy.data.images.load(os.path.join(src, "textures/rough_linen/rough_l
 mat.node_tree.links.new(tex.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
 shorts.data.materials.clear()
 shorts.data.materials.append(mat)
+waist_material = mat.copy()
+waist_material.name = "Shorts waistband"
+nodes = waist_material.node_tree.nodes
+weave = next(node for node in nodes if node.type == "TEX_IMAGE")
+shade = nodes.new("ShaderNodeMixRGB")
+shade.blend_type = "MULTIPLY"
+shade.inputs[0].default_value = 1.0
+shade.inputs[2].default_value = (.65,.63,.57,1.0)
+waist_material.node_tree.links.new(weave.outputs["Color"], shade.inputs[1])
+waist_material.node_tree.links.new(shade.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+shorts.data.materials.append(waist_material)
 print("SHORTS verts", len(shorts.data.vertices))
 
 # ---- protective gear grown from the body surface (helmet, chest armour, gloves) ---------------------------
@@ -619,18 +671,19 @@ HANDS = {g.name for g in body.vertex_groups if g.name.startswith(("hand_", "thum
 grow_piece("Outfit_gloves", lambda v: dominant_group(v, HANDS), 0.0045, 0.0,
            gear_material("Outfit_gloves", "brown_leather", (0.28, 0.25, 0.22)), 0.12, 3, rim=(3, 0.006))  # cuff
 
-# The skin under the shorts is never seen (the shorts are worn unless trousers cover them, and trousers mask the
-# skin themselves): delete it so nothing of the body can poke through the loose fabric when the legs move.
-bm = bmesh.new(); bm.from_mesh(body.data)
+# The base shorts or a longer garment always cover this interior patch.
+bm = bmesh.new()
+bm.from_mesh(body.data)
 inner = [f for f in bm.faces if all(
     (BOTTOM + 0.05 + abs(v.co.x) * 0.08) < v.co.z < TOP - 0.035 and abs(v.co.x) < HALF_W for v in f.verts)]
 bmesh.ops.delete(bm, geom=inner, context='FACES_ONLY')
 bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-bm.to_mesh(body.data); bm.free()
-print("BODY under shorts removed", len(inner), "faces")
+bm.to_mesh(body.data)
+bm.free()
 
 # ---- skin texture set (bald scalp, warm grade, stubble, AO, roughness, normal) ------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
 import skin_textures
 eyes_ob = find_obj("high-poly")
 # brows and lashes: MakeHuman's eyebrow texture is blue-grey; the reference has thin near-black brown brows

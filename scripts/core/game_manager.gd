@@ -27,6 +27,9 @@ func _ready() -> void:
 			player_name = a.get_slice("=", 1).strip_edges().left(24)
 		elif a == "--skip-intro":
 			skip_intro = true
+	var construction := BuildingSave.read()
+	if construction.has("seed"):
+		session_seed = int(construction.seed)
 	print("[Game] session seed ", session_seed)
 
 

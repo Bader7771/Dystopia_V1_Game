@@ -2,7 +2,7 @@ class_name Inventory
 extends RefCounted
 ## Slot-based container, used for the player and for loot containers.
 ## Player layout: slots 0..HOTBAR_SIZE-1 are the hotbar (belt), then the main grid (backpack), then
-## EQUIP_SIZE equipment slots (head, chest armour, torso, hands, legs, feet: see ItemData.Slot) that only accept
+## EQUIP_SIZE equipment slots (head, chest armour, torso, hands, legs, feet, face: see ItemData.Slot) that only accept
 ## matching clothing.
 ## A loot container is a plain grid: Inventory.new(n, false).
 
@@ -10,7 +10,7 @@ signal changed
 
 const HOTBAR_SIZE := 6
 const MAIN_SIZE := 30
-const EQUIP_SIZE := 6
+const EQUIP_SIZE := ItemData.Slot.FACE + 1
 const EQUIP_START := HOTBAR_SIZE + MAIN_SIZE
 
 var slots: Array = []  # each: { "id": StringName, "qty": int, ...extra per-item state (e.g. "ammo") } or null
@@ -46,10 +46,12 @@ func equip_index(kind: int) -> int:
 func accepts(i: int, id: StringName) -> bool:
 	if i < 0 or i >= slots.size():
 		return false
+	var d: ItemData = Items.get_item(id)
+	if d == null:
+		return false
 	if not is_equip_slot(i):
 		return true
-	var d: ItemData = Items.get_item(id)
-	if d == null or d.category != ItemData.Category.CLOTHING or EQUIP_START + d.equip_slot != i:
+	if d.category != ItemData.Category.CLOTHING or EQUIP_START + d.equip_slot != i:
 		return false
 	# a one-piece outfit (hazmat suit) covers every clothing slot: nothing is worn with it
 	for j in range(EQUIP_START, slots.size()):
@@ -62,7 +64,7 @@ func accepts(i: int, id: StringName) -> bool:
 
 
 ## How many of `id` would fit into storage right now.
-func space_for(id: StringName) -> int:
+func space_for(id: StringName, extra := {}) -> int:
 	var data: ItemData = Items.get_item(id)
 	if data == null:
 		return 0
@@ -71,7 +73,7 @@ func space_for(id: StringName) -> int:
 		var s = slots[i]
 		if s == null:
 			n += data.max_stack
-		elif s.id == id:
+		elif s.id == id and _matching_state(s, extra):
 			n += data.max_stack - s.qty
 	return n
 
@@ -87,6 +89,10 @@ static func extra_of(s) -> Dictionary:
 	return e
 
 
+static func _matching_state(slot: Dictionary, extra: Dictionary) -> bool:
+	return slot.id != SmokingSession.PACK or SmokingSession.remaining(slot) == SmokingSession.remaining(extra)
+
+
 ## Adds items, filling existing stacks first, then empty slots (backpack first for resources and clothing,
 ## hotbar first for tools and weapons). Never touches equipment slots. Returns the amount that did not fit.
 ## `extra` is per-item state copied into new slots of unstackable items (e.g. the rifle's loaded rounds).
@@ -97,7 +103,7 @@ func add_item(id: StringName, qty: int, extra := {}) -> int:
 	var start := qty
 	for i in storage_size:
 		var s = slots[i]
-		if s != null and s.id == id and s.qty < data.max_stack:
+		if s != null and s.id == id and s.qty < data.max_stack and _matching_state(s, extra):
 			var take: int = min(qty, data.max_stack - s.qty)
 			s.qty += take
 			qty -= take
@@ -105,13 +111,15 @@ func add_item(id: StringName, qty: int, extra := {}) -> int:
 				changed.emit()
 				return 0
 	var order := range(storage_size)
-	if player_layout and not data.is_holdable():
+	if player_layout and (not data.is_holdable() or id == SmokingSession.PACK):
 		order = range(HOTBAR_SIZE, storage_size) + range(HOTBAR_SIZE)
 	for i in order:
 		if slots[i] == null:
 			var take: int = min(qty, data.max_stack)
 			slots[i] = {"id": id, "qty": take}
-			if data.max_stack == 1:
+			if id == SmokingSession.PACK:
+				slots[i].cigarettes = SmokingSession.remaining(extra)
+			elif data.max_stack == 1:
 				slots[i].merge(extra)
 				if id == &"shotgun":
 					slots[i].ammo = clampi(int(extra.get("ammo", 2)), 0, 2)
@@ -178,7 +186,7 @@ func transfer(src: Inventory, from: int, to: int) -> bool:
 	var b = slots[to]
 	if not accepts(to, a.id):
 		return false
-	if b != null and b.id == a.id:
+	if b != null and b.id == a.id and _matching_state(a, b):
 		var data: ItemData = Items.get_item(a.id)
 		var take: int = min(a.qty, data.max_stack - b.qty)
 		if take <= 0:
@@ -206,7 +214,7 @@ func quick_add_from(src: Inventory, from: int) -> bool:
 	var left := add_item(s.id, s.qty, extra_of(s))
 	if left == s.qty:
 		return false
-	src.slots[from] = null if left == 0 else {"id": s.id, "qty": left}
+	src.slots[from] = null if left == 0 else s.merged({"qty": left}, true)
 	src.changed.emit()
 	return true
 
@@ -267,6 +275,6 @@ func split(i: int) -> void:
 		if slots[j] == null:
 			var half: int = s.qty / 2
 			s.qty -= half
-			slots[j] = {"id": s.id, "qty": half}
+			slots[j] = s.merged({"qty": half}, true)
 			changed.emit()
 			return

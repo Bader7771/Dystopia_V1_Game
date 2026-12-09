@@ -49,6 +49,7 @@ var _queue_bar: ProgressBar
 # loot
 var _loot_col: Control
 var _loot_title: Label
+var _loot_hint: Label
 var _loot_grid: GridContainer
 var _loot_inv: Inventory
 var _loot_slots: Array[SlotUI] = []
@@ -416,7 +417,8 @@ func _build_loot_column() -> Control:
 	take.custom_minimum_size = Vector2(0, 38)
 	take.pressed.connect(take_all)
 	v.add_child(take)
-	v.add_child(UIStyle.label("Double-click or drag items into your backpack.", 13, UIStyle.TEXT_DIM))
+	_loot_hint = UIStyle.label("", 13, UIStyle.TEXT_DIM)
+	v.add_child(_loot_hint)
 	(pv[0] as Control).visible = false
 	return pv[0]
 
@@ -452,11 +454,13 @@ func _refresh_selected() -> void:
 		_btn_use.text = "TAKE"
 	elif d.category == ItemData.Category.CLOTHING:
 		_btn_use.text = "TAKE OFF" if inventory.is_equip_slot(_selected.index) else "WEAR"
+	elif d.id == SmokingSession.PACK and not _can_store_loot():
+		_btn_use.text = "EQUIP"
 	elif d.category == ItemData.Category.CONSUMABLE:
 		_btn_use.text = "EAT" if d.restore.has("food") else "USE"
 	else:
 		_btn_use.text = "STORE" if _can_store_loot() else "USE"
-	_btn_use.disabled = not (in_loot or d.category == ItemData.Category.CLOTHING or d.category == ItemData.Category.CONSUMABLE or _can_store_loot())
+	_btn_use.disabled = not (in_loot or d.category == ItemData.Category.CLOTHING or d.category == ItemData.Category.CONSUMABLE or d.id == SmokingSession.PACK or _can_store_loot())
 	_btn_split.disabled = s.qty < 2 or _selected.read_only
 	_btn_drop.disabled = in_loot
 
@@ -468,6 +472,8 @@ static func item_stats(d: ItemData, s) -> String:
 		if d.armor > 0.0:
 			t += "  ·  Armour %d%%" % roundi(d.armor * 100.0)
 		return t
+	if d.id == SmokingSession.PACK and s != null:
+		return "%d / %d per packet" % [SmokingSession.remaining(s), SmokingSession.CAPACITY]
 	if d.weapon and d.weapon.kind == WeaponData.Kind.FIREARM:
 		return "Damage %d  ·  Magazine %d / %d" % [d.weapon.damage, int(s.get("ammo", 0)) if s else 0, d.weapon.mag_size]
 	if d.weapon and d.weapon.kind == WeaponData.Kind.BOW:
@@ -521,6 +527,12 @@ func _on_activated(slot: SlotUI) -> void:
 	elif _can_store_loot() and not inv.is_equip_slot(i):
 		if _loot_inv.quick_add_from(inv, i):
 			Sfx.play("cloth", -8.0)
+	elif d.id == SmokingSession.PACK:
+		if i >= Inventory.HOTBAR_SIZE:
+			inv.move(i, interaction.active_slot)
+			i = interaction.active_slot
+		interaction.select_slot(i)
+		Game.set_state(Game.State.PLAYING)
 	_refresh_selected()
 
 
@@ -701,6 +713,8 @@ func _set_container(c: Node) -> void:
 		return
 	_loot_inv = c.inventory
 	_loot_title.text = String(c.display_name).to_upper()
+	_loot_hint.text = "Drag items between your backpack and the box." if c is BuildingPiece \
+		else "Double-click or drag items into your backpack."
 	for i in _loot_inv.size():
 		var s := _make_slot(_loot_inv, i)
 		s.read_only = _remote_crate() != null

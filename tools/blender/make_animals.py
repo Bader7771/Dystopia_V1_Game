@@ -1,4 +1,4 @@
-"""Model and rig the island wildlife (grey wolf, brown bear) for DYSTOPIA.
+"""Model and rig the island wildlife (grey wolf, brown bear) for HUSK.
     blender -b -P make_animals.py -- <project root>            -> assets/models/animals/{wolf,bear}.glb
     DYS_PREVIEW=<dir> blender -b -P make_animals.py -- <root>   -> preview renders only
 

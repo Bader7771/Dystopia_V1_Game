@@ -19,10 +19,12 @@ var _previous_yaw := 0.0
 var _yaw_lag := 0.0
 var _reach_time := 0.0
 var _world_rig := ArmRig.new()
+var _head_bone := -1
 var _world_item: Node3D
 var _world_moving_parts: Dictionary[String, Node3D] = {}
 var _world_item_id: StringName = &""
 var _world_item_pose := Transform3D.IDENTITY
+var _world_smoking := SmokingPose.new()
 var held_root: Node3D       ## the first-person item (child of the viewmodel)
 var dying := false          ## death clip playing / lying dead: the full body is shown, its outfit is frozen
 var _death_t := 0.0
@@ -47,6 +49,7 @@ func _ready() -> void:
 	retarget.setup(shadow_skel)
 	locomotion = UalLocomotion.new(retarget.scale)
 	_world_rig.setup(shadow_skel)
+	_head_bone = shadow_skel.find_bone("head")
 	_previous_yaw = player.rotation.y
 	player.landed.connect(animator.land)
 
@@ -123,6 +126,8 @@ func reach_down() -> void:
 func play_death() -> void:
 	dying = true
 	_death_t = 0.0
+	_world_smoking.clear()
+	viewmodel.smoking_visual.clear()
 	set_cinematic(true)
 	if _world_item:
 		_world_item.visible = false
@@ -180,21 +185,35 @@ func _pose_world_item(delta: float) -> void:
 			_world_moving_parts.clear()
 		_world_item_id = viewmodel.item_id
 		if viewmodel.item:
-			_world_item = (Items.get_item(_world_item_id).held_model as PackedScene).instantiate() as Node3D
+			_world_item = Viewmodel.held_scene(_world_item_id).instantiate() as Node3D
 			shadow_skel.add_child(_world_item)
 			for part_name in ["BreakAction", "Magazine", "Bolt"]:
 				var part := _world_item.find_child(part_name, true, false) as Node3D
 				if part:
 					_world_moving_parts[part_name] = part
 			Outfit.set_shadow(_world_item, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
-			_world_item_pose = shadow_skel.global_transform.affine_inverse() * viewmodel.item_root.global_transform
+			_world_item_pose = (shadow_skel.global_transform.affine_inverse() * viewmodel.item_root.global_transform).orthonormalized()
 	if _world_item == null:
+		_world_smoking.clear()
 		return   # empty hands: the library clip animates the arms and fingers
 	var to_skel := shadow_skel.global_transform.affine_inverse()
 	var camera_to_skel := to_skel * viewmodel.global_transform
 	var profile := viewmodel.profile
 	var target := to_skel * viewmodel.item_root.global_transform
-	if profile.has("world_carry"):
+	var smoking := viewmodel.smoking
+	if smoking and SmokingPose.active(viewmodel.item_id, smoking):
+		var skull := player.head.global_position - Vector3.UP * 0.1
+		if _head_bone >= 0:
+			skull = shadow_skel.to_global(shadow_skel.get_bone_global_pose(_head_bone).origin)
+		var view_basis := shadow_root.global_basis * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, player.head.pitch * 0.72)
+		var view := to_skel * Transform3D(view_basis, skull + view_basis * Vector3(0, 0.109, -0.029))
+		camera_to_skel = view
+		var pose := SmokingPose.primary(viewmodel.item_id, smoking)
+		if viewmodel.item_id == SmokingSession.CIGARETTE:
+			var mouth := HoldProfiles.tool_pose(Vector3(0.042, -0.144, -0.121), Vector3(0.44, -0.08, -0.895), Vector3.UP)
+			pose = pose.interpolate_with(mouth, SmokingPose.mouth_weight(smoking))
+		target = view * pose
+	elif profile.has("world_carry"):
 		var action := sin(PI * viewmodel.attack_progress)
 		var pitch := player.head.pitch * lerpf(0.30, 0.85, action)
 		var tool_pivot := Transform3D(player.global_basis * Basis(Vector3.RIGHT, pitch), viewmodel.global_position)
@@ -202,13 +221,13 @@ func _pose_world_item(delta: float) -> void:
 		carry.origin += (profile.world_carry as Vector3) * (1.0 - action * 0.7)
 		carry.basis = Basis(Vector3.BACK, -0.20 * (1.0 - action)) * carry.basis
 		target = to_skel * tool_pivot * carry
-	_world_item_pose = _world_item_pose.interpolate_with(target, 1.0 - exp(-delta * 30.0))
+	_world_item_pose = _world_item_pose.interpolate_with(target.orthonormalized(), 1.0 - exp(-delta * 30.0))
 	var main: String = profile.anchor
 	var support := "l" if main == "r" else "r"
-	var grip: Transform3D = profile.grips[main]
+	var grip := viewmodel.grip_socket(main)
 	_world_rig.solve_arm(main, _world_item_pose * grip, profile.poles[main], 0.55, true)
 	var item_frame := _world_rig.palm_xf(main) * grip.affine_inverse()
-	_world_item.transform = item_frame
+	_world_item.transform = viewmodel.model_frame(item_frame)
 	for part_name in _world_moving_parts:
 		var animated: Node3D = viewmodel.parts.get(part_name)
 		if animated:
@@ -218,7 +237,7 @@ func _pose_world_item(delta: float) -> void:
 	var other = viewmodel.support_target(support, item_frame, camera_to_skel)
 	if other != null:
 		_world_rig.solve_arm(support, other, profile.poles.get(support, Vector3.DOWN), 0.55, true)
-		_world_rig.curl(support, viewmodel.support_curl(support))
-	else:
-		_world_rig.curl(support, ArmRig.RELAXED_CURL)
-	_world_rig.curl(main, profile.curls[main])
+		_world_rig.curl(support, viewmodel.support_curl(support), viewmodel.hand_style(support), 0.0, viewmodel.hand_adjustments(support))
+	_world_rig.curl(main, profile.curls[main], viewmodel.hand_style(main), 0.0, viewmodel.hand_adjustments(main))
+	if smoking:
+		_world_smoking.update(shadow_skel, smoking, _world_item_id, _world_item, _world_rig, shadow_skel, viewmodel, false)

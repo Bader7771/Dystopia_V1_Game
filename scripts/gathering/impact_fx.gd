@@ -182,3 +182,55 @@ static func dust(parent: Node, at: Vector3, normal: Vector3) -> void:
 	_burst(parent, at + n * 0.03, _chunk(), 8, (n + Vector3(0, 0.8, 0)).normalized(), 35.0, 3.2, 9.8, 0.8,
 		[Color(0.33, 0.27, 0.19), Color(0.24, 0.2, 0.14)], 0.2, 0.5)
 	_puff(parent, at + n * 0.08, 4, Color(0.5, 0.44, 0.34, 0.3), 0.45, 1.0, 0.08)
+
+
+static func cigarette_wisp(parent: Node3D) -> CPUParticles3D:
+	var wisp := CPUParticles3D.new()
+	wisp.amount = 7
+	wisp.lifetime = 1.25
+	wisp.mesh = _dust()
+	wisp.emitting = false
+	wisp.local_coords = false
+	wisp.direction = Vector3(0.16, 1.0, 0.06)
+	wisp.spread = 13.0
+	wisp.initial_velocity_min = 0.13
+	wisp.initial_velocity_max = 0.20
+	wisp.gravity = Vector3(0.06, 0.08, 0.02)
+	wisp.scale_amount_min = 0.023
+	wisp.scale_amount_max = 0.035
+	wisp.color_ramp = _ramp([Color(0.74, 0.77, 0.8, 0.0), Color(0.74, 0.77, 0.8, 0.045), Color(0.74, 0.77, 0.8, 0.0)])
+	var expansion := Curve.new()
+	expansion.add_point(Vector2(0, 0.34))
+	expansion.add_point(Vector2(1, 1.45))
+	wisp.scale_amount_curve = expansion
+	wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(wisp)
+	return wisp
+
+
+static func timber_break(parent: Node, pos: Vector3) -> void:
+	_puff(parent, pos, 8, Color(0.59, 0.47, 0.32, 0.33), 1.05, 1.35, 0.63)
+	_burst(parent, pos, _chip(), 10, Vector3.UP, 88.0, 3.6, 9.8, 0.9,
+		[Color(0.55, 0.37, 0.19), Color(0.33, 0.25, 0.15)], 0.35, 0.9)
+
+
+static func satchel_ember(parent: Node, pos: Vector3) -> void:
+	_puff(parent, pos, 2, Color(0.50, 0.45, 0.38, 0.32), 0.12, 0.52, 0.04)
+	_burst(parent, pos, _dust(), 5, Vector3.UP, 70.0, 0.9, 2.8, 0.24,
+		[Color(1.0, 0.50, 0.10, 1.0), Color(1.0, 0.77, 0.28, 1.0)], 0.055, 0.11)
+
+
+static func satchel_explosion(parent: Node3D, pos: Vector3, normal: Vector3) -> void:
+	_puff(parent, pos + normal * 0.17, 7, Color(1.0, 0.47, 0.12, 0.85), 2.3, 0.38, 0.38)
+	_puff(parent, pos + normal * 0.34, 16, Color(0.27, 0.25, 0.22, 0.60), 2.6, 2.1, 0.62)
+	_burst(parent, pos, _chip(), 20, (normal + Vector3.UP * 0.55).normalized(), 64.0, 7.0, 9.8, 1.0,
+		[Color(0.43, 0.26, 0.13), Color(0.23, 0.19, 0.14), Color(0.58, 0.40, 0.23)], 0.75, 2.2)
+	var flash := OmniLight3D.new()
+	flash.light_color = Color(1.0, 0.56, 0.25)
+	flash.light_energy = 3.7
+	flash.omni_range = 6.2
+	parent.add_child(flash)
+	flash.global_position = pos + normal * 0.45
+	var tween := flash.create_tween()
+	tween.tween_property(flash, "light_energy", 0.0, 0.26)
+	tween.tween_callback(flash.queue_free)

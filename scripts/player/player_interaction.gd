@@ -12,21 +12,27 @@ const RAY_MASK := 1 | ResourcePickup.LAYER | 16   # world, pickups, creatures (c
 const INFO_REACH := 4.0     ## show name / health of a resource
 const HIT_REACH := 2.7      ## tool swings connect (from the eyes)
 const USE_REACH := 2.8      ## E on pickups / crates
+const DROP_BAG_MODEL := preload("res://assets/models/survival/prop_bag.glb")
 
 var inventory := Inventory.new()
 var active_slot := 0
+var _plan_override := false
 
 var target_resource: ResourceNode = null
 var target_interactable: Node = null
 var target_distance := 0.0
+var aim_position := Vector3.ZERO
 var _wrong_tool_t := 0.0
+var _construction_use := false
 
 @onready var player: PlayerController = get_parent()
 @onready var body: PlayerBody = get_parent().get_node("Body")
+@onready var smoking: SmokingSession = $Smoking
 
 
 func _ready() -> void:
-	# a castaway's start (Rust Legacy): one rock, nothing else - hatchet and pickaxe are crafted
+	body.viewmodel.smoking = smoking
+	# Only a fresh player receives the starter rock here.
 	for e in PlayerController.RESPAWN_KIT:
 		inventory.add_item(e[0], e[1])
 	inventory.changed.connect(_refresh_held)
@@ -39,13 +45,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	for i in Inventory.HOTBAR_SIZE:
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			select_slot(i)
-	if event.is_action_pressed("interact") and target_interactable:
-		body.reach_down()
-		target_interactable.interact(self)
+	if event.is_action_pressed("interact") and is_instance_valid(target_interactable):
+		if target_interactable is BuildingPiece and target_interactable.interaction_door():
+			_construction_use = true
+		else:
+			body.reach_down()
+			target_interactable.interact(self)
 		get_viewport().set_input_as_handled()
 	if event.is_action_pressed("use"):
 		var s = inventory.get_slot(active_slot)
-		if s != null and Items.get_item(s.id).category == ItemData.Category.CONSUMABLE:
+		if not _plan_override and s != null and s.id == SmokingSession.PACK:
+			smoking.use()
+			get_viewport().set_input_as_handled()
+		elif s != null and Items.get_item(s.id).category == ItemData.Category.CONSUMABLE:
 			consume(active_slot)
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -57,19 +69,56 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	_wrong_tool_t -= delta
 	if not Game.is_playing():
+		_construction_use = false
 		_set_target(null, null, 0.0)
 		return
 	_scan()
+	if _construction_use:
+		_construction_use = false
+		var piece := target_interactable as BuildingPiece
+		if piece and piece.interaction_door():
+			piece.interact(self)
 
 
 func select_slot(i: int) -> void:
+	if active_slot != i:
+		smoking.cancel()
+	_plan_override = false
 	active_slot = i
 	_refresh_held()
 	hotbar_changed.emit(i)
 
 
+func building_plan_active() -> bool:
+	return _plan_override
+
+
+func toggle_building_plan() -> void:
+	if _plan_override:
+		put_away_plan()
+		return
+	smoking.cancel()
+	_plan_override = true
+	body.viewmodel.handoff(BuildingData.PLAN)
+
+
+func put_away_plan() -> void:
+	if not _plan_override:
+		return
+	_plan_override = false
+	_refresh_held()
+	body.viewmodel.handoff(body.viewmodel.wanted_id)
+
+
 func _refresh_held() -> void:
+	if _plan_override:
+		return
 	var s = inventory.get_slot(active_slot)
+	if s == null or s.id != SmokingSession.PACK:
+		smoking.cancel()
+	elif smoking.stage >= SmokingSession.Stage.HOLD:
+		body.set_held_item(SmokingSession.CIGARETTE)
+		return
 	var id: StringName = &""
 	if s != null:
 		var d: ItemData = Items.get_item(s.id)
@@ -80,7 +129,12 @@ func _refresh_held() -> void:
 
 # ---------------------------------------------------------------- aiming
 
-func _ray(reach: float) -> Dictionary:
+func construction() -> BuildingWorld:
+	var scene := get_tree().current_scene
+	return scene.get_node_or_null("World/Construction") as BuildingWorld if scene else null
+
+
+func aim_surface(reach: float) -> Dictionary:
 	var cam := player.head.camera
 	var from := cam.global_position
 	var to := from - cam.global_basis.z * reach
@@ -90,11 +144,12 @@ func _ray(reach: float) -> Dictionary:
 
 
 func _scan() -> void:
-	var hit := _ray(INFO_REACH)
+	var hit := aim_surface(INFO_REACH)
 	if hit.is_empty():
 		_set_target(null, null, 0.0)
 		return
-	var dist: float = player.head.camera.global_position.distance_to(hit.position)
+	aim_position = hit.position
+	var dist := player.head.camera.global_position.distance_to(aim_position)
 	var col: Object = hit.collider
 	var res := ResourceNode.from_hit(col, hit.shape)
 	if res and not res.alive:
@@ -161,6 +216,9 @@ func drop(inv: Inventory, i: int, qty := 0) -> bool:
 	var n: int = s.qty if qty <= 0 else mini(qty, s.qty)
 	var extra := Inventory.extra_of(s)
 	var id: StringName = s.id
+	if id == SmokingSession.PACK and inv == inventory:
+		var world := construction()
+		return world != null and world.drop_packet(self, i, n, extra)
 	inv.take_from(i, n)
 	spawn_dropped_item(id, n, extra)
 	Sfx.play("cloth", -6.0)
@@ -168,7 +226,11 @@ func drop(inv: Inventory, i: int, qty := 0) -> bool:
 
 
 func spawn_dropped_item(id: StringName, qty: int, extra: Dictionary) -> void:
-	var pk := ResourcePickup.create(id, qty, extra)
+	var item := Items.get_item(id)
+	var model_override: PackedScene = DROP_BAG_MODEL
+	if item and item.category == ItemData.Category.WEAPON and item.pickup_model:
+		model_override = null
+	var pk := ResourcePickup.create(id, qty, extra, model_override)
 	get_tree().current_scene.add_child(pk)
 	var cam := player.head.camera
 	var fwd := -player.global_basis.z

@@ -14,6 +14,7 @@ uniform bool has_normal = false;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform vec4 recolor : source_color = vec4(1.0);   // military clothing: desaturate, then tint (white = off)
 uniform float roughness = 0.85;
+uniform float metallic = 0.0;
 uniform sampler2D roughness_tex : hint_roughness_g, filter_linear_mipmap;
 uniform bool skin_finish = false;
 uniform bool has_rough = false;      // skin: per-pixel roughness (oily forehead / scalp, matte palms)
@@ -23,27 +24,27 @@ uniform bool alpha_cut = false;
 uniform bool use_mask = false;
 uniform vec4 hide_mask = vec4(0.0);
 uniform float uv_scale = 1.0;
-uniform bool arm_only = false;  // first-person hazmat jacket: keep the sleeves only (arm-bone weight in UV2.x)
+uniform bool body_arm_weights = false;
+uniform bool sleeve_weights = false;
 uniform int hide_regions = 0;   // bit 1: head + neck, bit 2: hands, bit 4: neck base + collarbones, bit 8: arms (UV2, see Outfit)
 global uniform float viewmodel_fov;
 
 #include "res://shaders/viewmodel_inc.gdshaderinc"
 
-varying vec3 mpos;
 varying vec4 vmask;
 varying float vregion;
 varying float varm;
 
 void vertex() {
-	mpos = VERTEX;
 	vmask = use_mask ? COLOR : vec4(0.0);
 	vregion = 0.0;
-	varm = arm_only ? UV2.x : 1.0;
-	if (use_mask && hide_regions != 0) {
+	varm = sleeve_weights ? UV2.x : 0.0;
+	if (body_arm_weights && (clip_mode == 2 || hide_regions != 0)) {
 		float head_w = mod(UV2.x, 2.0);
 		float upper_w = floor(UV2.x * 0.5 + 0.01) / 8.0;
 		float hand_w = mod(UV2.y, 2.0);
 		float arm_w = floor(UV2.y * 0.5 + 0.01) / 8.0;
+		varm = hand_w + arm_w;
 		vregion = ((hide_regions & 1) != 0 ? head_w : 0.0) + ((hide_regions & 2) != 0 ? hand_w : 0.0)
 			+ ((hide_regions & 4) != 0 ? upper_w : 0.0) + ((hide_regions & 8) != 0 ? arm_w : 0.0);
 	}
@@ -57,8 +58,8 @@ void vertex() {
 
 void fragment() {
 	if (clip_mode == 2) {
-		bool keep = mpos.y > 0.85 && (abs(mpos.x) > 0.2 || mpos.z > 0.2) && varm > 0.5;
-		if (!keep) discard;
+		// Bone weights isolate the arms before posing. A spatial cutoff opens holes as joints move.
+		if (varm < 0.54) discard;
 	} else if (clip_mode == 1) {
 		if (length(VERTEX) < 0.38 || !FRONT_FACING) discard;
 	}
@@ -73,12 +74,14 @@ void fragment() {
 	if (skin_finish) {
 		float l = dot(a.rgb, vec3(0.3, 0.55, 0.15));
 		a.rgb = mix(a.rgb, vec3(l), 0.08);
-		surface_roughness = max(0.59, surface_roughness);
+		surface_roughness = max(0.70, surface_roughness);
 	}
 	ALBEDO = FRONT_FACING ? a.rgb : a.rgb * 0.6;
 	ROUGHNESS = surface_roughness;
-	SPECULAR = specular;
+	SPECULAR = skin_finish ? 0.22 : specular;
+	METALLIC = metallic;
 	if (has_normal) {
 		NORMAL_MAP = texture(normal_tex, UV * uv_scale).rgb;
+		NORMAL_MAP_DEPTH = skin_finish ? 0.72 : 1.0;
 	}
 }

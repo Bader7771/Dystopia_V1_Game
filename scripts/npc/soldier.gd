@@ -681,8 +681,8 @@ func _pose_rifle() -> void:
 	var poles: Dictionary = _hold.poles
 	_rig.solve_arm("r", item * (grips.r as Transform3D), poles.r, 0.55, true)
 	_rig.solve_arm("l", item * (grips.l as Transform3D), poles.l, 0.55, true)
-	_rig.curl("r", _hold.curls.r)
-	_rig.curl("l", _hold.curls.l)
+	_rig.curl("r", _hold.curls.r, _hold.styles.r)
+	_rig.curl("l", _hold.curls.l, _hold.styles.l)
 	# the gun follows the right palm exactly (no gap between hand and grip)
 	_gun_node.transform = _skel.transform * (_rig.palm_xf("r") * (grips.r as Transform3D).affine_inverse())
 	_retarget.sync_followers()
@@ -758,7 +758,7 @@ func _fx_die(contents: Array) -> void:
 	tg.parallel().tween_property(_gun_node, "rotation", Vector3(0, rotation.y + 1.3, PI / 2), 0.5)
 	# fall with the library's death animation (played in _process), the thud when he hits the ground
 	for side in ["l", "r"]:
-		_rig.curl(side, ArmRig.RELAXED_CURL)
+		_rig.curl(side, [], &"relaxed")
 	_visual.rotation.y = 0.0
 	_death_t = 0.0
 	_play_death(0.0)

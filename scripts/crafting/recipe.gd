@@ -50,5 +50,7 @@ static func all() -> Array[Recipe]:
 		Recipe.new(&"shirt", {&"cloth": 15}, 6.0, 1, "Clothing"),
 		Recipe.new(&"pants", {&"cloth": 25}, 8.0, 1, "Clothing"),
 		Recipe.new(&"bandage", {&"cloth": 6}, 3.0, 1, "Medical"),
+		Recipe.new(BuildingData.SATCHEL, {&"gunpowder": 45, &"metal": 20, &"cloth": 8}, 16.0, 1, "Deployables"),
+		Recipe.new(BuildingData.LOCK, {&"metal": 30, &"wood": 10}, 7.0, 1, "Deployables"),
 		Recipe.new(&"sleeping_bag", {&"cloth": 12}, 8.0, 1, "Deployables"),
 	]
